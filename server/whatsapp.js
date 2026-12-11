@@ -309,7 +309,7 @@ export const sendPO = async (orderOrId) => {
   let documentParam = { link: pdfUrl, filename };
   if (!isDryRun()) {
     try {
-      const pdfBuffer = generatePoPdfBuffer(order, order.data || {});
+      const pdfBuffer = await generatePoPdfBuffer(order, order.data || {});
       const mediaId = await uploadMediaToMeta(pdfBuffer, filename, 'application/pdf');
       if (mediaId) {
         documentParam = { id: mediaId, filename };

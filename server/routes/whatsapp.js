@@ -601,10 +601,14 @@ const handleIncomingMessage = async (message, toPhoneNumber) => {
       const orderData = JSON.parse(targetOrder.data);
       const poNum = orderData.poNumber || targetOrder.id;
 
+      const nowIso = new Date().toISOString();
+      const bookedAt = targetOrder.booked_at || orderData.booked_at || orderData.bookedAt || targetOrder.lr_received_at || nowIso;
       orderData.booking_status = 'booked';
       orderData.lr_file_path = filePath;
       orderData.lrCopy = filePath;
-      orderData.lr_received_at = new Date().toISOString();
+      orderData.lr_received_at = targetOrder.lr_received_at || orderData.lr_received_at || nowIso;
+      orderData.booked_at = bookedAt;
+      orderData.bookedAt = bookedAt;
       orderData.status = 'Booked';
 
       const history = Array.isArray(orderData.history) ? [...orderData.history] : [];
@@ -612,7 +616,7 @@ const handleIncomingMessage = async (message, toPhoneNumber) => {
         status: 'Booked',
         updatedBy: 'Supplier (WhatsApp Attachment)',
         role: 'Supplier',
-        timestamp: new Date().toISOString(),
+        timestamp: nowIso,
         remarks: `Received booking document/LR (${filePath || 'file'}).`
       });
       orderData.history = history;
@@ -620,9 +624,9 @@ const handleIncomingMessage = async (message, toPhoneNumber) => {
       withTransaction(() => {
         db.prepare(`
           UPDATE requests
-          SET booking_status = 'booked', lr_file_path = ?, lr_received_at = datetime('now'), status = 'Booked', data = ?, updated_at = datetime('now')
+          SET booking_status = 'booked', lr_file_path = ?, lr_received_at = COALESCE(lr_received_at, datetime('now')), booked_at = COALESCE(booked_at, ?), status = 'Booked', data = ?, updated_at = datetime('now')
           WHERE id = ?
-        `).run(filePath, JSON.stringify(orderData), targetOrder.id);
+        `).run(filePath, bookedAt, JSON.stringify(orderData), targetOrder.id);
 
         notifyAdmins(
           `LR / Booking Document Uploaded: ${poNum}`,

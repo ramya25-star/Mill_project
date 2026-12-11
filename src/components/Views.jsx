@@ -3,6 +3,22 @@ import { Capacitor } from '@capacitor/core';
 import { apiService, isStoredFile, cacheCurrentUser, getCompanyCode } from '../services/api';
 import { CONFIG, COMPANY_ADDRESSES, COMPANY_OPTIONS, BILL_TO_OPTIONS, getShipToOptions, getCompanyAddress, getPoSignatory, getAddressBook } from '../config';
 import SearchSelect from './SearchSelect';
+import { isAllowedAttachmentFile, getOrderAttachments } from '../../shared/poAttachments.js';
+import { formatBookedDuration, getBookedAgeInfo, getDispatchCountdownInfo } from '../../shared/bookedDuration.js';
+
+const looksLikePdf = (value, name = '') =>
+  (typeof value === 'string' && /^data:application\/pdf/i.test(value)) || /\.pdf$/i.test(String(name || value || ''));
+
+const getOrderSupplier = (r, suppliers = []) => {
+  const found = r?.supplierId ? suppliers.find(s => s.id === r.supplierId) : null;
+  if (found) return found;
+  const manualName = r?.supplierName || r?.suggestedSupplier || "";
+  const manualPhone = r?.suggestedSupplierPhone || r?.supplierPhone || "";
+  if (manualName) {
+    return { companyName: manualName, phoneNumber: manualPhone, whatsappNumber: manualPhone, isManual: true };
+  }
+  return { companyName: "Not Assigned", phoneNumber: manualPhone, whatsappNumber: manualPhone };
+};
 
 const UNIT_OPTIONS = ['Pieces', 'Kg', 'Litre', 'Box', 'Meter', 'Nos', 'Feet', 'Length'];
 const toOptions = (list) => list.map(v => ({ value: v, label: v }));
@@ -29,6 +45,8 @@ export const Icons = {
   WhatsApp: (p) => <svg viewBox="0 0 24 24" width={p?.size || p?.width || 18} height={p?.size || p?.height || 18} fill="#25D366" style={{ marginRight: '6px' }} {...p}><path d="M12.012 2c-5.506 0-9.969 4.463-9.969 9.969 0 1.758.459 3.407 1.264 4.849L2.05 21.95l5.289-1.386a9.92 9.92 0 0 0 4.673 1.173c5.507 0 9.97-4.463 9.97-9.97S17.519 2 12.012 2zm0 17.067c-1.482 0-2.929-.398-4.186-1.155l-.3-.178-3.116.817.831-3.039-.196-.312a8.125 8.125 0 0 1-1.246-4.231c0-4.49 3.653-8.143 8.143-8.143 4.49 0 8.143 3.653 8.143 8.143 0 4.49-3.653 8.143-8.143 8.143zm4.463-6.109c-.245-.122-1.45-.714-1.674-.796-.225-.082-.388-.122-.551.122-.164.245-.633.796-.776.959-.143.163-.286.184-.531.061-.245-.122-1.033-.381-1.968-1.216-.728-.65-1.22-1.452-1.363-1.696-.143-.245-.015-.377.108-.499.11-.11.245-.286.368-.429.122-.143.163-.245.245-.408.082-.163.041-.306-.02-.429-.061-.122-.551-1.327-.756-1.817-.199-.48-.4-.413-.551-.421-.143-.007-.306-.007-.47-.007a.903.903 0 0 0-.653.306c-.225.245-.857.837-.857 2.041 0 1.204.877 2.367.999 2.531.122.163 1.726 2.637 4.183 3.698.585.253 1.042.404 1.397.517.587.186 1.122.16 1.545.097.47-.072 1.45-.592 1.654-1.163.204-.571.204-1.061.143-1.163-.061-.102-.225-.163-.47-.286z"/></svg>,
   Edit: (p) => <svg viewBox="0 0 24 24" width={p?.size || p?.width || 12} height={p?.size || p?.height || 12} fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" {...p}><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 1 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>,
   Key: (p) => <svg viewBox="0 0 24 24" width={p?.size || p?.width || 12} height={p?.size || p?.height || 12} fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" {...p}><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/></svg>,
+  Lock: (p) => <svg viewBox="0 0 24 24" width={p?.size || p?.width || 14} height={p?.size || p?.height || 14} fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" {...p}><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>,
+  Plus: (p) => <svg viewBox="0 0 24 24" width={p?.size || p?.width || 14} height={p?.size || p?.height || 14} fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" {...p}><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>,
   Power: (p) => <svg viewBox="0 0 24 24" width={p?.size || p?.width || 12} height={p?.size || p?.height || 12} fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" {...p}><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/><line x1="12" y1="2" x2="12" y2="12"/></svg>,
   Ban: (p) => <svg viewBox="0 0 24 24" width={p?.size || p?.width || 12} height={p?.size || p?.height || 12} fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" {...p}><circle cx="12" cy="12" r="10"/><line x1="4.93" y1="4.93" x2="19.07" y2="19.07"/></svg>,
   Check: (p) => <svg viewBox="0 0 24 24" width={p?.size || p?.width || 12} height={p?.size || p?.height || 12} fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" {...p}><polyline points="20 6 9 17 4 12"/></svg>,
@@ -333,7 +351,7 @@ export function HomeView({ state, navigateTo, openModal, closeModal, setModalCon
         onClick={() => navigateTo('#requested-orders')}
         style={dashboardCardStyle}
       >
-        <div style={dashboardCardTitleStyle}>Requested orders</div>
+        <div style={dashboardCardTitleStyle}>Orders To Send</div>
         <div style={{ fontSize: '28px', fontWeight: '800', color: 'var(--text-main)', lineHeight: '32px' }}>{pendingCount}</div>
       </div>
 
@@ -374,7 +392,7 @@ export function HomeView({ state, navigateTo, openModal, closeModal, setModalCon
           transition: 'all 0.2s'
         }}
       >
-        Create Request
+        Create Order
       </button>
 
       {/* 4. Smart View Card */}
@@ -566,8 +584,7 @@ export function CreateRequestView({ state, navigateTo, goBack, addNotification, 
   // New Date, Priority and Document attachments states
   const [dueDate, setDueDate] = useState("");
   const [priority, setPriority] = useState("Normal");
-  const [attachedFile, setAttachedFile] = useState(null);
-  const [attachedFileName, setAttachedFileName] = useState("");
+  const [attachments, setAttachments] = useState([]);
   const [isSubmitting, setIsSubmitting] = useState(false);
   // State updates are async, so two quick taps could both pass an
   // isSubmitting check and place the same request twice; a ref blocks the
@@ -672,8 +689,7 @@ export function CreateRequestView({ state, navigateTo, goBack, addNotification, 
         setTransportMode(clonedReq.transportMode || "");
         setDueDate(clonedReq.dueDate || "");
         setPriority(clonedReq.priority || "Normal");
-        setAttachedFile(clonedReq.image || null);
-        setAttachedFileName(clonedReq.imageName || "");
+        setAttachments(getOrderAttachments(clonedReq));
       }
     }
   }, [cloneId, state.requests, state.suppliers]);
@@ -759,8 +775,14 @@ export function CreateRequestView({ state, navigateTo, goBack, addNotification, 
       const ctx = canvas.getContext("2d");
       ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
       const dataUrl = canvas.toDataURL("image/jpeg", 0.85);
-      setAttachedFile(dataUrl);
-      setAttachedFileName(`Camera_Capture_${Date.now()}.jpg`);
+      const captureName = `Camera_Capture_${Date.now()}.jpg`;
+      setAttachments(prev => [...prev, { file: dataUrl, name: captureName, mimeType: "image/jpeg" }]);
+      setErrors(prev => {
+        if (!prev.attachments) return prev;
+        const next = { ...prev };
+        delete next.attachments;
+        return next;
+      });
       state.showToast("Capture Success", "Document screenshot captured successfully.", "success");
       stopWebcam();
     } catch (err) {
@@ -806,42 +828,81 @@ export function CreateRequestView({ state, navigateTo, goBack, addNotification, 
   };
 
   const handleCameraCapture = async (e) => {
-    const file = e.target.files[0];
-    if (!file) return;
+    const files = Array.from(e.target.files || []);
+    if (!files.length) return;
     try {
-      const compressed = await compressAndReadImage(file);
-      setAttachedFile(compressed);
-      setAttachedFileName(file.name || `Camera_${Date.now()}.jpg`);
+      const added = [];
+      for (const file of files) {
+        const compressed = await compressAndReadImage(file);
+        added.push({
+          file: compressed,
+          name: file.name || `Camera_${Date.now()}.jpg`,
+          mimeType: "image/jpeg"
+        });
+      }
+      setAttachments(prev => [...prev, ...added]);
+      setErrors(prev => {
+        if (!prev.attachments) return prev;
+        const next = { ...prev };
+        delete next.attachments;
+        return next;
+      });
       state.showToast("Camera Success", "Document photo captured successfully.", "success");
     } catch (err) {
       state.showToast("Camera Error", "Failed to capture document photo.", "success");
+    } finally {
+      e.target.value = "";
     }
   };
 
   const handleImageFileSelect = async (e) => {
-    const file = e.target.files[0];
-    if (!file) return;
+    const files = Array.from(e.target.files || []);
+    if (!files.length) return;
 
-    const allowedExtensions = ["pdf", "xls", "xlsx", "doc", "docx", "jpg", "jpeg", "png"];
-    const fileExt = file.name.split('.').pop().toLowerCase();
-    if (!allowedExtensions.includes(fileExt)) {
-      state.showToast("Security Block", "Unauthorized file format. Only PDF, Word, Excel, and image formats are allowed.", "success");
-      e.target.value = ""; // Clear input
-      return;
-    }
-    if (file.size > MAX_UPLOAD_BYTES) {
-      state.showToast("File Too Large", "Please choose a file smaller than 10 MB.", "success");
-      e.target.value = "";
-      return;
+    const added = [];
+    let rejectedReason = "";
+    for (const file of files) {
+      if (!isAllowedAttachmentFile(file.name, file.type)) {
+        rejectedReason = `Unsupported file type (${file.name}). Only PDF, JPG, JPEG, and PNG files can be attached to the PO PDF.`;
+        continue;
+      }
+      if (file.size > MAX_UPLOAD_BYTES) {
+        rejectedReason = `File too large (${file.name}). Please choose files smaller than 10 MB.`;
+        continue;
+      }
+      try {
+        const dataUrl = await readFileForUpload(file);
+        added.push({
+          file: dataUrl,
+          name: file.name,
+          mimeType: file.type || ""
+        });
+      } catch {
+        rejectedReason = `Could not read "${file.name}". Please try again.`;
+      }
     }
 
-    try {
-      setAttachedFile(await readFileForUpload(file));
-      setAttachedFileName(file.name);
-      state.showToast("Upload Success", `${file.name} attached successfully.`, "success");
-    } catch (err) {
-      state.showToast("Upload Error", "Could not read the file. Please try again.", "success");
+    if (added.length > 0) {
+      setAttachments(prev => [...prev, ...added]);
+      state.showToast(
+        "Upload Success",
+        added.length === 1 ? `${added[0].name} attached successfully.` : `${added.length} files attached successfully.`,
+        "success"
+      );
     }
+
+    if (rejectedReason) {
+      setErrors(prev => ({ ...prev, attachments: rejectedReason }));
+      state.showToast("Attachment Notice", rejectedReason, "success");
+    } else if (added.length > 0) {
+      setErrors(prev => {
+        if (!prev.attachments) return prev;
+        const next = { ...prev };
+        delete next.attachments;
+        return next;
+      });
+    }
+    e.target.value = "";
   };
 
   const handleBillToChange = (val) => {
@@ -950,7 +1011,20 @@ export function CreateRequestView({ state, navigateTo, goBack, addNotification, 
     };
 
     try {
-      const imageRef = attachedFile ? await apiService.storeFile(attachedFile, attachedFileName || "attachment.jpg") : null;
+      const storedAttachments = [];
+      for (const att of attachments) {
+        if (!att || !att.file) continue;
+        const storedRef = await apiService.storeFile(att.file, att.name || "attachment.jpg");
+        if (storedRef) {
+          storedAttachments.push({
+            file: storedRef,
+            name: att.name || "Attachment",
+            mimeType: att.mimeType || ""
+          });
+        }
+      }
+      const imageRef = storedAttachments[0]?.file || null;
+      const primaryImageName = storedAttachments[0]?.name || "";
 
       const items = products.map(p => ({
         productName: p.productName.trim(),
@@ -978,7 +1052,7 @@ export function CreateRequestView({ state, navigateTo, goBack, addNotification, 
             { name: "Supplier Phone", prev: original.suggestedSupplierPhone, current: suggestedSupplierPhone, key: "suggestedSupplierPhone" },
             { name: "Supplier Email", prev: original.suggestedSupplierEmail, current: suggestedSupplierEmail, key: "suggestedSupplierEmail" },
             { name: "Supplier Remarks", prev: original.suggestedSupplierRemarks, current: suggestedSupplierRemarks, key: "suggestedSupplierRemarks" },
-            { name: "Attachment File", prev: original.imageName, current: attachedFileName, key: "imageName" }
+            { name: "Attachment File", prev: original.imageName, current: storedAttachments.map(a => a.name).join(', '), key: "imageName" }
           ];
 
           const now = new Date();
@@ -1024,8 +1098,9 @@ export function CreateRequestView({ state, navigateTo, goBack, addNotification, 
             suggestedSupplierPhone: suggestedSupplierPhone || "",
             suggestedSupplierEmail: suggestedSupplierEmail || "",
             suggestedSupplierRemarks: suggestedSupplierRemarks || "",
-            image: imageRef || original.image,
-            imageName: attachedFileName || original.imageName,
+            attachments: storedAttachments,
+            image: imageRef,
+            imageName: primaryImageName,
             history: [...(original.history || []), ...editHistoryEntries]
           };
 
@@ -1072,8 +1147,9 @@ export function CreateRequestView({ state, navigateTo, goBack, addNotification, 
         status: "Pending",
         dueDate: dueDate || "", // only the date the user actually entered - the PO shows a note when none was given
         priority: priority || "Normal",
+        attachments: storedAttachments,
         image: imageRef,
-        imageName: attachedFileName || "",
+        imageName: primaryImageName,
         supplierId: (suggestedSupplier ? (state.suppliers.find(s => s.companyName?.toLowerCase() === suggestedSupplier?.toLowerCase())?.id || "") : ""),
         poNumber: "",
         poDate: "",
@@ -1164,7 +1240,7 @@ export function CreateRequestView({ state, navigateTo, goBack, addNotification, 
           <button className="back-btn" onClick={() => (goBack || navigateTo)('#home')} style={{ cursor: 'pointer' }}>
             <Icons.Back />
           </button>
-          <h1 style={{ fontSize: '20px' }}>{cloneId ? "Revise Request" : "Create Request"}</h1>
+          <h1 style={{ fontSize: '20px' }}>{cloneId ? "Revise Order" : "Create Order"}</h1>
         </div>
       </header>
 
@@ -1578,21 +1654,82 @@ export function CreateRequestView({ state, navigateTo, goBack, addNotification, 
             >
               <Icons.Upload size={16} />
               <span>Upload Document</span>
-              <input type="file" accept=".pdf,.doc,.docx,.xls,.xlsx,.png,.jpg,.jpeg,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,image/*" onChange={handleImageFileSelect} style={{ display: 'none' }} />
+              <input type="file" multiple accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg" onChange={handleImageFileSelect} style={{ display: 'none' }} />
             </label>
           </div>
 
-          {attachedFile && (
-            <div style={{ marginTop: '12px', display: 'inline-flex', alignItems: 'center', gap: '8px', background: '#f9f9f8', padding: '8px 12px', borderRadius: '6px', border: '1px solid var(--border-color)', position: 'relative' }}>
-              <span style={{ fontSize: '20px' }}>📄</span>
-              <span style={{ fontSize: '12px', fontWeight: 'bold', maxWidth: '160px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{attachedFileName || "Attached Document"}</span>
-              <button 
-                type="button" 
-                onClick={() => { setAttachedFile(null); setAttachedFileName(""); }} 
-                style={{ marginLeft: '10px', width: '20px', height: '20px', borderRadius: '50%', backgroundColor: 'var(--status-red)', color: '#fff', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '12px', fontWeight: 'bold', padding: 0 }}
-              >
-                ✕
-              </button>
+          {errors.attachments && (
+            <div style={{ color: 'var(--status-red)', fontSize: '11px', marginTop: '6px', textAlign: 'left', fontWeight: '600' }}>
+              {errors.attachments}
+            </div>
+          )}
+
+          {attachments.length > 0 && (
+            <div style={{ marginTop: '12px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+              {attachments.map((att, attIdx) => {
+                const isPdf = looksLikePdf(att.file, att.name) || String(att.mimeType || '').toLowerCase() === 'application/pdf';
+                return (
+                  <div
+                    key={`${att.name}-${attIdx}`}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: '10px',
+                      background: '#f9f9f8',
+                      padding: '8px 12px',
+                      borderRadius: '8px',
+                      border: '1px solid var(--border-color)'
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0, flex: 1 }}>
+                      <span style={{ fontSize: '11px', fontWeight: '800', color: 'var(--primary-orange)', minWidth: '18px' }}>
+                        {attIdx + 1}.
+                      </span>
+                      {isPdf ? (
+                        <span style={{ fontSize: '18px' }}>📄</span>
+                      ) : (
+                        <StoredImage
+                          value={att.file}
+                          alt={att.name}
+                          style={{ width: '32px', height: '32px', borderRadius: '4px', objectFit: 'cover', border: '1px solid var(--border-color)' }}
+                        />
+                      )}
+                      <div style={{ minWidth: 0, flex: 1 }}>
+                        <div style={{ fontSize: '12px', fontWeight: '700', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: 'var(--text-main)' }}>
+                          {att.name || `Attachment ${attIdx + 1}`}
+                        </div>
+                        <div style={{ fontSize: '10px', color: 'var(--text-muted)', fontWeight: '600' }}>
+                          {isPdf ? 'PDF Document (appended to PO)' : `Image (Page ${attIdx + 2}+ in PO)`}
+                        </div>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setAttachments(prev => prev.filter((_, idx) => idx !== attIdx))}
+                      aria-label={`Remove ${att.name}`}
+                      style={{
+                        width: '22px',
+                        height: '22px',
+                        borderRadius: '50%',
+                        backgroundColor: 'var(--status-red)',
+                        color: '#fff',
+                        border: 'none',
+                        cursor: 'pointer',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        fontSize: '12px',
+                        fontWeight: 'bold',
+                        padding: 0,
+                        flexShrink: 0
+                      }}
+                    >
+                      ✕
+                    </button>
+                  </div>
+                );
+              })}
             </div>
           )}
         </div>
@@ -1817,6 +1954,9 @@ export function RequestedOrdersView({ state, navigateTo, goBack, addNotification
   const [formData, setFormData] = useState({});
   const [ignoredSuggestions, setIgnoredSuggestions] = useState({});
   const [rejectedSuggestions, setRejectedSuggestions] = useState({});
+  const [editingSupplierFor, setEditingSupplierFor] = useState({});
+  const [savingSupplierFor, setSavingSupplierFor] = useState({});
+  const [supplierErrors, setSupplierErrors] = useState({});
 
   useEffect(() => {
     const handleHashChange = () => {
@@ -1844,6 +1984,16 @@ export function RequestedOrdersView({ state, navigateTo, goBack, addNotification
           ? req.qty
           : (mergedItems[0]?.qty || 1));
 
+    const existingSupMatch = (req && req.status !== "Rejected")
+      ? (req?.supplierId || (req?.suggestedSupplier ? (state.suppliers.find(s => s.companyName?.toLowerCase() === req.suggestedSupplier?.toLowerCase())?.id || "") : ""))
+      : "";
+    const reqManualName = (req && req.status !== "Rejected" && !existingSupMatch)
+      ? (req.supplierName || req.suggestedSupplier || "")
+      : "";
+    const reqManualPhone = (req && req.status !== "Rejected" && !existingSupMatch)
+      ? (req.suggestedSupplierPhone || req.supplierPhone || "")
+      : "";
+
     return {
       productName: saved.productName || (req ? req.productName : "") || (mergedItems[0]?.productName || ""),
       qty: baseQty,
@@ -1853,11 +2003,10 @@ export function RequestedOrdersView({ state, navigateTo, goBack, addNotification
       billTo: saved.billTo || (req ? req.billTo : "") || BILL_TO_OPTIONS[0],
       shipTo: saved.shipTo || (req ? (req.shipTo || req.billTo) : "") || BILL_TO_OPTIONS[0],
       transportMode: saved.transportMode !== undefined ? saved.transportMode : (req ? (req.transportMode || "") : ""),
-      supplierId: saved.supplierId !== undefined
-        ? saved.supplierId
-        : ((req && req.status === "Rejected")
-            ? ""
-            : (req?.supplierId || (req?.suggestedSupplier ? (state.suppliers.find(s => s.companyName?.toLowerCase() === req.suggestedSupplier?.toLowerCase())?.id || "") : ""))),
+      supplierId: saved.supplierId !== undefined ? saved.supplierId : existingSupMatch,
+      isManualSupplier: saved.isManualSupplier !== undefined ? saved.isManualSupplier : !!reqManualName,
+      manualSupplierName: saved.manualSupplierName !== undefined ? saved.manualSupplierName : reqManualName,
+      manualSupplierPhone: saved.manualSupplierPhone !== undefined ? saved.manualSupplierPhone : reqManualPhone,
       dueDate: saved.dueDate !== undefined ? saved.dueDate : (req ? (req.dueDate || "") : ""),
       priority: saved.priority !== undefined ? saved.priority : (req ? (req.priority || "Normal") : "Normal")
     };
@@ -1933,6 +2082,82 @@ export function RequestedOrdersView({ state, navigateTo, goBack, addNotification
     updateCardField(reqId, "shipTo", val);
   };
 
+  const setCardFields = (id, patch) => {
+    setFormData(prev => {
+      const existing = prev[id] || getCardData(id);
+      return {
+        ...prev,
+        [id]: {
+          ...existing,
+          ...patch
+        }
+      };
+    });
+  };
+
+  const handleSaveSupplier = async (reqId) => {
+    const req = state.requests.find(r => r.id && String(r.id).trim() === String(reqId).trim());
+    if (!req) return;
+    const cardData = getCardData(reqId);
+
+    const isManual = !!cardData.isManualSupplier;
+    const manualName = String(cardData.manualSupplierName || "").trim();
+    const manualPhone = String(cardData.manualSupplierPhone || "").trim();
+
+    if (isManual) {
+      if (!manualName) {
+        setSupplierErrors(prev => ({ ...prev, [reqId]: "Please enter a supplier name." }));
+        return;
+      }
+      if (manualPhone) {
+        let stripped = manualPhone;
+        if (stripped.startsWith("+91")) stripped = stripped.substring(3);
+        else if (stripped.startsWith("+")) stripped = stripped.substring(1);
+        if (!/^\d+$/.test(stripped.replace(/[\s-]/g, ''))) {
+          setSupplierErrors(prev => ({ ...prev, [reqId]: "Phone number must contain digits only." }));
+          return;
+        }
+      }
+    } else if (!cardData.supplierId) {
+      setSupplierErrors(prev => ({ ...prev, [reqId]: "Please choose a supplier or enter one manually." }));
+      return;
+    }
+
+    setSupplierErrors(prev => {
+      const next = { ...prev };
+      delete next[reqId];
+      return next;
+    });
+    setSavingSupplierFor(prev => ({ ...prev, [reqId]: true }));
+    try {
+      const dbSup = !isManual && cardData.supplierId ? state.suppliers.find(s => s.id === cardData.supplierId) : null;
+      const patch = isManual
+        ? {
+            supplierId: "",
+            supplierName: manualName,
+            suggestedSupplier: manualName,
+            suggestedSupplierPhone: manualPhone,
+            isManualSupplier: true
+          }
+        : {
+            supplierId: cardData.supplierId,
+            supplierName: dbSup?.companyName || "",
+            suggestedSupplier: dbSup?.companyName || "",
+            suggestedSupplierPhone: dbSup?.whatsappNumber || dbSup?.phoneNumber || "",
+            isManualSupplier: false
+          };
+
+      const saved = await apiService.updateRequest(req.id, patch);
+      state.setRequests(prev => prev.map(r => r.id === req.id ? (saved || { ...req, ...patch }) : r));
+      setEditingSupplierFor(prev => ({ ...prev, [reqId]: false }));
+      state.showToast("Supplier Saved", `Assigned supplier set to ${isManual ? manualName : (dbSup?.companyName || "Selected Supplier")}.`, "success");
+    } catch (err) {
+      state.showToast("Save Failed", err?.message || "Could not save supplier.", "success");
+    } finally {
+      setSavingSupplierFor(prev => ({ ...prev, [reqId]: false }));
+    }
+  };
+
   const handleApprove = async (id) => {
     try {
       const req = state.requests.find(r => r.id && String(r.id).trim() === String(id).trim());
@@ -1942,37 +2167,39 @@ export function RequestedOrdersView({ state, navigateTo, goBack, addNotification
       }
       let cardData = getCardData(id);
 
-      // Auto-register manual supplier if supplierId is empty but suggested supplier is provided
-      let finalSupplierId = cardData.supplierId;
-      if (!finalSupplierId && req.suggestedSupplier) {
-        const existingSup = state.suppliers.find(s => s.companyName.toLowerCase() === req.suggestedSupplier.toLowerCase());
-        if (existingSup) {
-          finalSupplierId = existingSup.id;
-        } else {
-          const newSup = await apiService.addSupplier({
-            id: `sup-${Date.now()}`,
-            companyName: req.suggestedSupplier,
-            contactPerson: req.suggestedSupplier,
-            whatsappNumber: req.suggestedSupplierPhone || "",
-            phoneNumber: req.suggestedSupplierPhone || "",
-            email: req.suggestedSupplierEmail || "",
-            products: req.productName || "",
-            rating: 5,
-            remarks: req.suggestedSupplierRemarks || "Added from manual supplier request"
-          });
-          state.setSuppliers([...state.suppliers, newSup]);
-          finalSupplierId = newSup.id;
+      let finalSupplierId = cardData.supplierId || "";
+      let manualName = (cardData.isManualSupplier
+        ? cardData.manualSupplierName
+        : (!finalSupplierId && req.status !== "Rejected" ? (req.supplierName || req.suggestedSupplier || "") : "")
+      ).trim();
+      let manualPhone = (cardData.isManualSupplier
+        ? cardData.manualSupplierPhone
+        : (!finalSupplierId && req.status !== "Rejected" ? (req.suggestedSupplierPhone || req.supplierPhone || "") : "")
+      ).trim();
+
+      if (!finalSupplierId && manualName) {
+        if (manualPhone) {
+          let stripped = manualPhone;
+          if (stripped.startsWith("+91")) stripped = stripped.substring(3);
+          else if (stripped.startsWith("+")) stripped = stripped.substring(1);
+          if (!/^\d+$/.test(stripped.replace(/[\s-]/g, ''))) {
+            state.showToast("Validation Error", "Supplier mobile number must contain digits only.", "success");
+            return;
+          }
         }
-        cardData.supplierId = finalSupplierId;
       }
 
       const parsedQty = parseFloat(cardData.qty);
       const validQty = !isNaN(parsedQty) && parsedQty > 0 ? parsedQty : (parseFloat(req.qty) || 1);
 
-      if (!cardData || !cardData.productName || !validQty || !cardData.supplierId || !cardData.billTo) {
+      if (!cardData || !cardData.productName || !validQty || (!finalSupplierId && !manualName) || !cardData.billTo) {
         state.showToast("Validation Error", "Please ensure product name, quantity, supplier, and billing location are filled.", "success");
         return;
       }
+
+      const matchedDbSup = finalSupplierId ? state.suppliers.find(s => s.id === finalSupplierId) : null;
+      const finalSupplierName = matchedDbSup ? matchedDbSup.companyName : manualName;
+      const isManual = !matchedDbSup && !!manualName;
 
       // A supplier that rejected this order can be chosen again (e.g. they
       // changed their mind); the list only marks them.
@@ -1988,7 +2215,7 @@ export function RequestedOrdersView({ state, navigateTo, goBack, addNotification
         { name: "Bill To", prev: req.billTo, current: cardData.billTo, key: "billTo" },
         { name: "Ship To", prev: req.shipTo, current: cardData.shipTo, key: "shipTo" },
         { name: "Suggest Transporter Name", prev: req.transportMode, current: cardData.transportMode, key: "transportMode" },
-        { name: "Supplier ID", prev: req.supplierId, current: cardData.supplierId, key: "supplierId" }
+        { name: "Supplier", prev: getOrderSupplier(req, state.suppliers).companyName, current: finalSupplierName, key: "supplierId" }
       ];
 
       const editHistoryEntries = [];
@@ -2052,7 +2279,11 @@ export function RequestedOrdersView({ state, navigateTo, goBack, addNotification
         billTo: cardData.billTo,
         shipTo: cardData.shipTo || cardData.billTo,
         transportMode: (cardData.transportMode || "").trim(),
-        supplierId: cardData.supplierId,
+        supplierId: isManual ? "" : finalSupplierId,
+        supplierName: finalSupplierName,
+        suggestedSupplier: finalSupplierName,
+        suggestedSupplierPhone: isManual ? manualPhone : (matchedDbSup?.whatsappNumber || matchedDbSup?.phoneNumber || req.suggestedSupplierPhone || ""),
+        isManualSupplier: isManual,
         dueDate: cardData.dueDate || req.dueDate || "",
         priority: cardData.priority || req.priority || "Normal",
         poNumber: `PO-${new Date().getFullYear()}-${Date.now().toString().slice(-6)}`,
@@ -2079,7 +2310,7 @@ export function RequestedOrdersView({ state, navigateTo, goBack, addNotification
       }
       state.setRequests(prev => prev.map(r => r.id === id ? saved : r));
 
-      state.logEvent(isReplacement ? "Re-placed Rejected Order" : "Approved Request & Edited", req.status, "No Response", `Admin ${isReplacement ? 're-placed' : 'approved'} ${id}. Assigned Supplier ID: ${cardData.supplierId}`);
+      state.logEvent(isReplacement ? "Re-placed Rejected Order" : "Approved Request & Edited", req.status, "No Response", `Admin ${isReplacement ? 're-placed' : 'approved'} ${id}. Assigned Supplier: ${finalSupplierName}${finalSupplierId ? ` (${finalSupplierId})` : ' (Manual)'}`);
       addNotification("Request Approved", `${cardData.productName} requested by ${req.employeeName} has been approved.`, "Both");
 
       navigateTo(`#po-preview?id=${id}`);
@@ -2201,7 +2432,7 @@ export function RequestedOrdersView({ state, navigateTo, goBack, addNotification
             <Icons.Back />
           </button>
           <h1 style={{ fontSize: '20px' }}>
-            {selectedReq ? 'Request details' : 'Requested orders'}
+            {selectedReq ? 'Order details' : 'Orders To Send'}
           </h1>
         </div>
         <div className="header-right">
@@ -2218,14 +2449,14 @@ export function RequestedOrdersView({ state, navigateTo, goBack, addNotification
             <p style={{ fontWeight: 800, margin: '14px 0 6px 0', fontSize: '16px', color: 'var(--text-main)' }}>Request "{selectedRequestId}" Not Found</p>
             <p style={{ fontSize: '13px', color: 'var(--text-muted)', marginBottom: '18px' }}>The requested order could not be found or has been processed.</p>
             <button className="btn-orange" onClick={() => { window.location.hash = '#requested-orders'; setSelectedRequestId(null); }} style={{ width: 'auto', padding: '10px 20px', fontSize: '12px', cursor: 'pointer' }}>
-              Back to Requested Orders
+              Back to Orders To Send
             </button>
           </div>
         ) : !selectedReq ? (
           pendingRequests.length === 0 ? (
             <div style={{ padding: '40px 20px', textAlign: 'center', color: 'var(--text-muted)' }}>
               <Icons.Warning />
-              <p style={{ fontWeight: 600, marginTop: '8px' }}>No pending requested orders.</p>
+              <p style={{ fontWeight: 600, marginTop: '8px' }}>No orders waiting to send.</p>
             </div>
           ) : (
             <>
@@ -2329,7 +2560,7 @@ export function RequestedOrdersView({ state, navigateTo, goBack, addNotification
                     {req.dueDate && <div><b>Due Date:</b> <span style={{ fontWeight: '800', color: 'var(--primary-orange)' }}>{formatDueDate(req.dueDate)}</span></div>}
                     {req.priority && <div><b>Importance:</b> <span style={{ fontWeight: '800', color: req.priority === 'Urgent' ? 'var(--status-red)' : 'var(--text-main)' }}>{req.priority}</span></div>}
                     {assignedSup && <div><b>Assigned Supplier:</b> {assignedSup.companyName}</div>}
-                    {!assignedSup && req.suggestedSupplier && <div><b>Suggested Supplier:</b> {req.suggestedSupplier}</div>}
+                    {!assignedSup && (req.supplierName || req.suggestedSupplier) && <div><b>Assigned Supplier:</b> {req.supplierName || req.suggestedSupplier}</div>}
                   </div>
                   
                   <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '8px', padding: '10px 14px', fontSize: '12px', color: 'var(--text-muted)', textAlign: 'center' }}>
@@ -2484,9 +2715,18 @@ export function RequestedOrdersView({ state, navigateTo, goBack, addNotification
                 {(() => {
                   const rejectedSupplierIds = getRejectedSupplierIds(req);
                   const isReplacement = req.status === "Rejected";
-                  const prechosenSupplier = (!isReplacement && (req.supplierId || req.suggestedSupplier))
-                    ? (state.suppliers.find(s => (req.supplierId && s.id === req.supplierId) || (req.suggestedSupplier && s.companyName?.toLowerCase() === req.suggestedSupplier?.toLowerCase())) || (req.suggestedSupplier ? { companyName: req.suggestedSupplier } : null))
+                  const prechosenDbSupplier = (!isReplacement && (req.supplierId || req.suggestedSupplier))
+                    ? state.suppliers.find(s => (req.supplierId && s.id === req.supplierId) || (req.suggestedSupplier && s.companyName?.toLowerCase() === req.suggestedSupplier?.toLowerCase()))
                     : null;
+                  const prechosenManualSupplier = (!isReplacement && !prechosenDbSupplier && (req.supplierName || req.suggestedSupplier))
+                    ? {
+                        companyName: req.supplierName || req.suggestedSupplier,
+                        phoneNumber: req.suggestedSupplierPhone || req.supplierPhone || "",
+                        isManual: true
+                      }
+                    : null;
+                  const prechosenSupplier = prechosenDbSupplier || prechosenManualSupplier;
+                  const isEditingSup = !!editingSupplierFor[req.id];
 
                   const matchingSupplier = state.suppliers.find(s =>
                     !rejectedSupplierIds.includes(s.id) && (
@@ -2496,7 +2736,7 @@ export function RequestedOrdersView({ state, navigateTo, goBack, addNotification
                     )
                   );
 
-                  const showSuggestion = !current.supplierId && matchingSupplier && !rejectedSuggestions[req.id];
+                  const showSuggestion = !prechosenSupplier && !isEditingSup && !current.supplierId && !current.isManualSupplier && matchingSupplier && !rejectedSuggestions[req.id];
                   const activeSupplier = showSuggestion ? matchingSupplier : state.suppliers.find(s => s.id === current.supplierId);
 
                   // Supplier name stays prominent; contact/phone and address sit
@@ -2540,13 +2780,56 @@ export function RequestedOrdersView({ state, navigateTo, goBack, addNotification
                     transition: 'all 0.2s'
                   };
 
+                  const supErr = supplierErrors[req.id];
+
                   return (
                     <div className="form-group" style={{ marginBottom: '20px' }}>
-                      <label style={{ display: 'block', fontSize: '13px', fontWeight: '700', color: 'var(--text-main)', marginBottom: '6px' }}>Supplier</label>
-                      {prechosenSupplier ? (
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
+                        <label style={{ display: 'block', fontSize: '13px', fontWeight: '700', color: 'var(--text-main)', margin: 0 }}>Supplier</label>
+                        {prechosenSupplier && !isEditingSup && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingSupplierFor(prev => ({ ...prev, [req.id]: true }));
+                              if (prechosenDbSupplier) {
+                                setCardFields(req.id, { supplierId: prechosenDbSupplier.id, isManualSupplier: false, manualSupplierName: "", manualSupplierPhone: "" });
+                              } else {
+                                setCardFields(req.id, {
+                                  supplierId: "",
+                                  isManualSupplier: true,
+                                  manualSupplierName: prechosenManualSupplier.companyName || "",
+                                  manualSupplierPhone: prechosenManualSupplier.phoneNumber || ""
+                                });
+                              }
+                            }}
+                            style={{ background: 'none', border: 'none', color: 'var(--primary-orange)', fontSize: '12px', fontWeight: '700', cursor: 'pointer', textDecoration: 'underline', padding: 0 }}
+                          >
+                            Change / Edit
+                          </button>
+                        )}
+                        {(!prechosenSupplier || isEditingSup) && current.isManualSupplier && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSupplierErrors(prev => { const next = { ...prev }; delete next[req.id]; return next; });
+                              setCardFields(req.id, { isManualSupplier: false, supplierId: "", manualSupplierName: "", manualSupplierPhone: "" });
+                            }}
+                            style={{ background: 'none', border: 'none', color: 'var(--primary-orange)', fontSize: '12px', fontWeight: '700', cursor: 'pointer', textDecoration: 'underline', padding: 0 }}
+                          >
+                            Select from list
+                          </button>
+                        )}
+                      </div>
+
+                      {prechosenSupplier && !isEditingSup ? (
                         <div>
-                          <div style={{ fontSize: '15px', fontWeight: '800', color: 'var(--text-main)', wordBreak: 'break-word' }}>
-                            {prechosenSupplier.companyName}
+                          <div style={{ fontSize: '15px', fontWeight: '800', color: 'var(--text-main)', wordBreak: 'break-word', display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                            <span>{prechosenSupplier.companyName}</span>
+                            {prechosenSupplier.isManual && (
+                              <span style={{ fontSize: '10px', fontWeight: '700', color: '#c2410c', background: '#fff7ed', border: '1px solid #fdba74', padding: '2px 6px', borderRadius: '6px' }}>
+                                Manual Entry
+                              </span>
+                            )}
                           </div>
                           {renderSupplierDetails(prechosenSupplier)}
                         </div>
@@ -2565,7 +2848,7 @@ export function RequestedOrdersView({ state, navigateTo, goBack, addNotification
                             <button
                               type="button"
                               onClick={() => {
-                                updateCardField(req.id, "supplierId", matchingSupplier.id);
+                                setCardFields(req.id, { supplierId: matchingSupplier.id, isManualSupplier: false, manualSupplierName: "", manualSupplierPhone: "" });
                                 state.showToast("Supplier Approved", `Supplier set to ${matchingSupplier.companyName}`, "info");
                               }}
                               style={{ ...supplierDecisionButtonStyle, backgroundColor: 'var(--primary-orange)' }}
@@ -2578,7 +2861,7 @@ export function RequestedOrdersView({ state, navigateTo, goBack, addNotification
                               type="button"
                               onClick={() => {
                                 setRejectedSuggestions(prev => ({ ...prev, [req.id]: true }));
-                                updateCardField(req.id, "supplierId", "");
+                                setCardFields(req.id, { supplierId: "", isManualSupplier: false });
                               }}
                               style={{ ...supplierDecisionButtonStyle, backgroundColor: '#4B5563' }}
                             >
@@ -2586,11 +2869,104 @@ export function RequestedOrdersView({ state, navigateTo, goBack, addNotification
                             </button>
                           </div>
                         </div>
+                      ) : current.isManualSupplier ? (
+                        <div style={{ background: '#fafaf9', border: '1px solid var(--border-color)', borderRadius: '10px', padding: '12px' }}>
+                          <div className="form-group" style={{ marginBottom: '10px' }}>
+                            <label style={{ fontSize: '12px' }}>Supplier Name <span style={{ color: 'var(--status-red)' }}>*</span></label>
+                            <input
+                              type="text"
+                              className="form-control"
+                              placeholder="Enter supplier name"
+                              value={current.manualSupplierName || ""}
+                              onChange={e => {
+                                if (supErr) setSupplierErrors(prev => { const next = { ...prev }; delete next[req.id]; return next; });
+                                setCardFields(req.id, { manualSupplierName: e.target.value, supplierId: "", isManualSupplier: true });
+                              }}
+                              style={{ border: supErr && !current.manualSupplierName?.trim() ? '1.5px solid var(--status-red)' : undefined, cursor: 'text' }}
+                            />
+                          </div>
+                          <div className="form-group" style={{ marginBottom: '10px' }}>
+                            <label style={{ fontSize: '12px' }}>Supplier Mobile Number (Optional)</label>
+                            <input
+                              type="text"
+                              className="form-control"
+                              placeholder="Enter mobile number (optional)"
+                              value={current.manualSupplierPhone || ""}
+                              onChange={e => {
+                                if (supErr) setSupplierErrors(prev => { const next = { ...prev }; delete next[req.id]; return next; });
+                                setCardFields(req.id, { manualSupplierPhone: e.target.value, supplierId: "", isManualSupplier: true });
+                              }}
+                              style={{ cursor: 'text' }}
+                            />
+                          </div>
+                          {supErr && (
+                            <div style={{ color: 'var(--status-red)', fontSize: '11px', fontWeight: '700', marginBottom: '8px' }}>
+                              {supErr}
+                            </div>
+                          )}
+                          <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                            <button
+                              type="button"
+                              onClick={() => handleSaveSupplier(req.id)}
+                              disabled={!!savingSupplierFor[req.id]}
+                              style={{
+                                flex: 1,
+                                height: '38px',
+                                borderRadius: '8px',
+                                border: 'none',
+                                backgroundColor: 'var(--primary-orange)',
+                                color: '#ffffff',
+                                fontSize: '12px',
+                                fontWeight: '700',
+                                cursor: savingSupplierFor[req.id] ? 'not-allowed' : 'pointer',
+                                opacity: savingSupplierFor[req.id] ? 0.7 : 1
+                              }}
+                            >
+                              {savingSupplierFor[req.id] ? 'Saving...' : 'Save Supplier'}
+                            </button>
+                            {isEditingSup && (
+                              <button
+                                type="button"
+                                onClick={() => setEditingSupplierFor(prev => ({ ...prev, [req.id]: false }))}
+                                style={{
+                                  height: '38px',
+                                  padding: '0 14px',
+                                  borderRadius: '8px',
+                                  border: '1px solid var(--border-color)',
+                                  backgroundColor: '#ffffff',
+                                  color: 'var(--text-main)',
+                                  fontSize: '12px',
+                                  fontWeight: '700',
+                                  cursor: 'pointer'
+                                }}
+                              >
+                                Cancel
+                              </button>
+                            )}
+                          </div>
+                        </div>
                       ) : (
                         <div>
                           <SearchSelect
                             value={current.supplierId || ""}
-                            onChange={v => updateCardField(req.id, "supplierId", v)}
+                            onChange={(v, typed) => {
+                              setSupplierErrors(prev => { const next = { ...prev }; delete next[req.id]; return next; });
+                              if (v === "__MANUAL__") {
+                                setCardFields(req.id, {
+                                  isManualSupplier: true,
+                                  supplierId: "",
+                                  manualSupplierName: typed || "",
+                                  manualSupplierPhone: ""
+                                });
+                              } else {
+                                setCardFields(req.id, {
+                                  isManualSupplier: false,
+                                  supplierId: v,
+                                  manualSupplierName: "",
+                                  manualSupplierPhone: ""
+                                });
+                              }
+                            }}
                             options={state.suppliers.map(s => {
                               const alreadyRejected = rejectedSupplierIds.includes(s.id);
                               return {
@@ -2600,9 +2976,10 @@ export function RequestedOrdersView({ state, navigateTo, goBack, addNotification
                                 hint: s.products || undefined
                               };
                             })}
+                            footerOptions={[{ value: "__MANUAL__", label: "+ Add Supplier Manually" }]}
                             placeholder="Choose Supplier"
                             searchPlaceholder="Search supplier by name, phone or product..."
-                            emptyText="No supplier matches your search."
+                            emptyText="No saved supplier matches. Add it manually below."
                             ariaLabel="Choose Supplier"
                           />
                           {activeSupplier && (
@@ -2613,8 +2990,68 @@ export function RequestedOrdersView({ state, navigateTo, goBack, addNotification
                               {renderSupplierDetails(activeSupplier)}
                             </div>
                           )}
+                          {isEditingSup && (
+                            <div style={{ display: 'flex', gap: '8px', marginTop: '10px' }}>
+                              <button
+                                type="button"
+                                onClick={() => handleSaveSupplier(req.id)}
+                                disabled={!!savingSupplierFor[req.id]}
+                                style={{
+                                  flex: 1,
+                                  height: '38px',
+                                  borderRadius: '8px',
+                                  border: 'none',
+                                  backgroundColor: 'var(--primary-orange)',
+                                  color: '#ffffff',
+                                  fontSize: '12px',
+                                  fontWeight: '700',
+                                  cursor: 'pointer'
+                                }}
+                              >
+                                {savingSupplierFor[req.id] ? 'Saving...' : 'Save Supplier'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setEditingSupplierFor(prev => ({ ...prev, [req.id]: false }))}
+                                style={{
+                                  height: '38px',
+                                  padding: '0 14px',
+                                  borderRadius: '8px',
+                                  border: '1px solid var(--border-color)',
+                                  backgroundColor: '#ffffff',
+                                  color: 'var(--text-main)',
+                                  fontSize: '12px',
+                                  fontWeight: '700',
+                                  cursor: 'pointer'
+                                }}
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          )}
                         </div>
                       )}
+                    </div>
+                  );
+                })()}
+
+                {/* Attached Documents Summary (included in generated PO PDF) */}
+                {(() => {
+                  const reqAttachments = getOrderAttachments(req);
+                  if (reqAttachments.length === 0) return null;
+                  return (
+                    <div style={{ background: '#f8fafc', border: '1px solid var(--border-color)', borderRadius: '10px', padding: '12px', marginBottom: '16px', textAlign: 'left' }}>
+                      <div style={{ fontSize: '11px', fontWeight: '800', textTransform: 'uppercase', color: 'var(--primary-orange)', letterSpacing: '0.4px', marginBottom: '6px' }}>
+                        Attached Documents ({reqAttachments.length}) — Included in PO PDF
+                      </div>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                        {reqAttachments.map((att, idx) => (
+                          <div key={idx} style={{ fontSize: '12px', color: 'var(--text-main)', fontWeight: '600', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                            <span style={{ color: 'var(--text-muted)', fontWeight: '800' }}>{idx + 1}.</span>
+                            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{att.name}</span>
+                          </div>
+                        ))}
+                      </div>
                     </div>
                   );
                 })()}
@@ -2688,8 +3125,9 @@ export function PoPreviewView({ state, navigateTo, goBack, requestId, addNotific
   if (state.initialLoading) return <p style={{ padding: '20px' }}>Loading PO details...</p>;
   if (!req) return <p style={{ padding: '20px' }}>Order not found</p>;
 
-  const supplier = state.suppliers.find(s => s.id === req.supplierId) || {};
+  const supplier = getOrderSupplier(req, state.suppliers);
   const supplierPhone = supplier.whatsappNumber || supplier.phoneNumber || req.suggestedSupplierPhone || "";
+  const poAttachments = getOrderAttachments(req);
 
   const items = (req.items && req.items.length > 0)
     ? req.items
@@ -2706,9 +3144,13 @@ export function PoPreviewView({ state, navigateTo, goBack, requestId, addNotific
   const shareCaption = `Purchase Order ${req.poNumber}${formattedDueDate ? ` - book on or before ${formattedDueDate}` : ""}${isUrgent ? " (URGENT)" : ""}. Please acknowledge receipt and upload the LR copy once shipped.`;
 
   const makePoPdf = async () => {
-    const { buildPoPdf } = await import('../services/poPdf');
+    const { buildCombinedPoPdf } = await import('../services/poPdf');
     const { poDataFromOrder } = await import('../../shared/poData.js');
-    const doc = buildPoPdf(poDataFromOrder(req, supplier, getPoSignatory(), getAddressBook()));
+    const doc = await buildCombinedPoPdf(
+      poDataFromOrder(req, supplier, getPoSignatory(), getAddressBook()),
+      poAttachments,
+      apiService.resolveFileUrl
+    );
     const fileName = `PO-${String(req.poNumber || requestId).replace(/[^\w.-]+/g, '_')}.pdf`;
     return { doc, fileName };
   };
@@ -2820,7 +3262,7 @@ export function PoPreviewView({ state, navigateTo, goBack, requestId, addNotific
                 Supplier:
               </div>
               <div style={{ fontSize: '14px', fontWeight: '800', color: '#111827', marginBottom: '2px' }}>
-                {supplier.companyName || "N/A"}
+                {supplier.companyName && supplier.companyName !== "Not Assigned" ? supplier.companyName : (req.supplierName || req.suggestedSupplier || "N/A")}
               </div>
               {supplier.address && <div style={{ fontSize: '12px', color: '#4b5563', lineHeight: '1.4' }}>{supplier.address}</div>}
               {supplier.contactPerson && <div style={{ fontSize: '12px', color: '#4b5563', marginTop: '2px' }}>Contact: {supplier.contactPerson}</div>}
@@ -2936,6 +3378,25 @@ export function PoPreviewView({ state, navigateTo, goBack, requestId, addNotific
             </div>
           </div>
         </div>
+
+        {poAttachments.length > 0 && (
+          <div style={{ marginTop: '14px', background: 'var(--card-bg)', border: '1px solid var(--border-color)', borderRadius: '12px', padding: '14px 16px', textAlign: 'left', boxShadow: 'var(--shadow-sm)' }}>
+            <div style={{ fontSize: '12px', fontWeight: '800', color: 'var(--primary-orange)', textTransform: 'uppercase', letterSpacing: '0.5px', marginBottom: '8px' }}>
+              Included Attachment Pages ({poAttachments.length})
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+              {poAttachments.map((att, idx) => (
+                <div key={idx} style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12px', color: 'var(--text-main)', fontWeight: '600' }}>
+                  <span style={{ color: 'var(--primary-orange)', fontWeight: '800' }}>{idx + 1}.</span>
+                  {looksLikePdf(att.file, att.name) ? <span>📄</span> : (
+                    <StoredImage value={att.file} alt={att.name} style={{ width: '24px', height: '24px', borderRadius: '4px', objectFit: 'cover', border: '1px solid var(--border-color)' }} />
+                  )}
+                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{att.name}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
 
         <div style={{ marginTop: '20px', marginBottom: '20px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
           <button
@@ -3380,8 +3841,33 @@ export function LiveOrdersView({ state, navigateTo, goBack }) {
           </div>
         ) : (
           sorted.map(req => {
-            const supplier = state.suppliers.find(s => s.id === req.supplierId) || { companyName: "Not Assigned" };
+            const supplier = getOrderSupplier(req, state.suppliers);
             const displayPoNumber = req.poNumber || req.id;
+
+            let dayIndicator = null;
+            if (req.status === 'Acknowledged') {
+              const info = getDispatchCountdownInfo(req);
+              if (info) {
+                const palette = info.tone === 'overdue'
+                  ? { bg: '#fef2f2', border: '#fca5a5', numColor: '#dc2626', labelColor: '#991b1b' }
+                  : info.tone === 'today' || info.tone === 'soon'
+                    ? { bg: '#fffbeb', border: '#fcd34d', numColor: '#d97706', labelColor: '#92400e' }
+                    : { bg: '#fff7ed', border: '#fdba74', numColor: '#ea580c', labelColor: '#9a3412' };
+                dayIndicator = { ...info, ...palette };
+              }
+            } else if (req.status === 'Booked' || req.booking_status === 'booked') {
+              const info = getBookedAgeInfo(req);
+              if (info) {
+                dayIndicator = {
+                  ...info,
+                  bg: '#eff6ff',
+                  border: '#93c5fd',
+                  numColor: '#1d4ed8',
+                  labelColor: '#1e40af'
+                };
+              }
+            }
+
             return (
               <div key={req.id} className="live-order-card" onClick={() => navigateTo(`#order-details?id=${req.id}`)} style={{ cursor: 'pointer' }}>
                 <div className="card-header-row">
@@ -3420,58 +3906,99 @@ export function LiveOrdersView({ state, navigateTo, goBack }) {
                     <span className="badge-view-details">View Details</span>
                   </div>
                 </div>
-                
-                <div className="card-product-line">
-                  Product name - <b>{req.productName}</b> ({req.qty} {req.units})
-                </div>
 
-                {/* Supplier availability request dormant */ null}
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px' }}>
+                  <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                    <div className="card-product-line" style={{ wordBreak: 'break-word' }}>
+                      Product name - <b>{req.productName}</b> ({req.qty} {req.units})
+                    </div>
 
-                <div className="card-status-line">
-                  <span style={{ color: 'var(--text-muted)', fontSize: '11px', fontWeight: '800' }}>PO: {displayPoNumber}</span>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
-                    {(req.needs_call === 1 || req.needs_call === '1') && (
-                      <span style={{ background: '#fee2e2', color: '#dc2626', border: '1px solid #f87171', padding: '2px 8px', borderRadius: '12px', fontSize: '10px', fontWeight: '800' }}>
-                        📞 Call Supplier
-                      </span>
-                    )}
-                    {(() => {
-                      const todayStr = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
-                      const dDate = req.dispatch_date || req.expectedDispatchDate;
-                      const isBooked = req.booking_status === 'booked' || req.status === 'Booked';
-                      const isOverdue = dDate && dDate < todayStr && !isBooked && req.status !== 'Received';
-                      if (isOverdue) {
-                        return (
-                          <span style={{ background: '#fef2f2', color: '#ef4444', border: '1px solid #fca5a5', padding: '2px 8px', borderRadius: '12px', fontSize: '10px', fontWeight: '800' }}>
-                            ⚠️ Overdue
+                    {/* Supplier availability request dormant */ null}
+
+                    <div className="card-status-line" style={{ flexWrap: 'wrap', gap: '6px' }}>
+                      <span style={{ color: 'var(--text-muted)', fontSize: '11px', fontWeight: '800' }}>PO: {displayPoNumber}</span>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                        {(req.needs_call === 1 || req.needs_call === '1') && (
+                          <span style={{ background: '#fee2e2', color: '#dc2626', border: '1px solid #f87171', padding: '2px 8px', borderRadius: '12px', fontSize: '10px', fontWeight: '800' }}>
+                            📞 Call Supplier
                           </span>
-                        );
-                      }
-                      if (isBooked) {
-                        return (
-                          <span style={{ background: '#eff6ff', color: '#2563eb', border: '1px solid #bfdbfe', padding: '2px 8px', borderRadius: '12px', fontSize: '10px', fontWeight: '700' }}>
-                            ✓ Booked
-                          </span>
-                        );
-                      }
-                      if (dDate) {
-                        return (
-                          <span style={{ background: '#f0fdf4', color: '#16a34a', border: '1px solid #bbf7d0', padding: '2px 8px', borderRadius: '12px', fontSize: '10px', fontWeight: '700' }}>
-                            📅 Dispatch: {dDate}
-                          </span>
-                        );
-                      }
-                      if (req.po_wamid) {
-                        return (
-                          <span style={{ background: '#fffbeb', color: '#d97706', border: '1px solid #fde68a', padding: '2px 8px', borderRadius: '12px', fontSize: '10px', fontWeight: '700' }}>
-                            ⏳ Awaiting Date
-                          </span>
-                        );
-                      }
-                      return null;
-                    })()}
-                    <span className={`status-badge ${req.status.toLowerCase().replace(/ /g, '')}`}>{req.status}</span>
+                        )}
+                        {(() => {
+                          const todayStr = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+                          const dDate = req.dispatch_date || req.expectedDispatchDate;
+                          const isBooked = req.booking_status === 'booked' || req.status === 'Booked';
+                          const isOverdue = dDate && dDate < todayStr && !isBooked && req.status !== 'Received';
+                          if (isOverdue) {
+                            return (
+                              <span style={{ background: '#fef2f2', color: '#ef4444', border: '1px solid #fca5a5', padding: '2px 8px', borderRadius: '12px', fontSize: '10px', fontWeight: '800' }}>
+                                ⚠️ Overdue
+                              </span>
+                            );
+                          }
+                          if (isBooked) {
+                            return (
+                              <span style={{ background: '#eff6ff', color: '#2563eb', border: '1px solid #bfdbfe', padding: '2px 8px', borderRadius: '12px', fontSize: '10px', fontWeight: '700' }}>
+                                ✓ Booked
+                              </span>
+                            );
+                          }
+                          if (dDate) {
+                            return (
+                              <span style={{ background: '#f0fdf4', color: '#16a34a', border: '1px solid #bbf7d0', padding: '2px 8px', borderRadius: '12px', fontSize: '10px', fontWeight: '700' }}>
+                                📅 Dispatch: {dDate}
+                              </span>
+                            );
+                          }
+                          if (req.po_wamid) {
+                            return (
+                              <span style={{ background: '#fffbeb', color: '#d97706', border: '1px solid #fde68a', padding: '2px 8px', borderRadius: '12px', fontSize: '10px', fontWeight: '700' }}>
+                                ⏳ Awaiting Date
+                              </span>
+                            );
+                          }
+                          return null;
+                        })()}
+                        <span className={`status-badge ${req.status.toLowerCase().replace(/ /g, '')}`}>{req.status}</span>
+                      </div>
+                    </div>
                   </div>
+
+                  {dayIndicator && (
+                    <div
+                      title={req.status === 'Acknowledged' ? 'Days until Dispatch Date' : 'Days since order entered Booked status'}
+                      style={{
+                        flexShrink: 0,
+                        minWidth: '78px',
+                        padding: '8px 10px',
+                        borderRadius: '12px',
+                        background: dayIndicator.bg,
+                        border: `1.5px solid ${dayIndicator.border}`,
+                        display: 'flex',
+                        flexDirection: 'column',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        textAlign: 'center',
+                        lineHeight: 1.05
+                      }}
+                    >
+                      {dayIndicator.eyebrow && (
+                        <span style={{ fontSize: '8.5px', fontWeight: '800', letterSpacing: '0.6px', color: dayIndicator.labelColor, textTransform: 'uppercase', marginBottom: '2px' }}>
+                          {dayIndicator.eyebrow}
+                        </span>
+                      )}
+                      <span style={{
+                        fontSize: dayIndicator.numberText === 'TODAY' ? '15px' : '24px',
+                        fontWeight: '900',
+                        color: dayIndicator.numColor,
+                        letterSpacing: '-0.5px'
+                      }}>
+                        {dayIndicator.numberText}
+                      </span>
+                      <span style={{ fontSize: '9px', fontWeight: '800', letterSpacing: '0.4px', color: dayIndicator.labelColor, textTransform: 'uppercase', marginTop: '3px', whiteSpace: 'nowrap' }}>
+                        {dayIndicator.label}
+                      </span>
+                    </div>
+                  )}
                 </div>
               </div>
             );
@@ -3597,7 +4124,8 @@ export function OrderDetailsView({ state, navigateTo, goBack, requestId, addNoti
     return null;
   }
 
-  const supplier = state.suppliers.find(s => s.id === req.supplierId) || { companyName: "Not Assigned" };
+  const supplier = getOrderSupplier(req, state.suppliers);
+  const bookedDurationLabel = (req.status === 'Booked' || req.booking_status === 'booked') ? formatBookedDuration(req) : null;
   const dateStr = new Date(req.date).toLocaleDateString('en-GB', { weekday: 'short', day: '2-digit', month: 'short', year: 'numeric' });
   const timeStr = new Date(req.date).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
 
@@ -3757,6 +4285,9 @@ export function OrderDetailsView({ state, navigateTo, goBack, requestId, addNoti
       lrCopy: storedLr || req.lrCopy || null,
       lrFileName: lrName || req.lrFileName || "",
       expectedDispatchDate: newDispatchDate || req.expectedDispatchDate || null,
+      ...(req.bookedAt || req.booked_at
+        ? { bookedAt: req.bookedAt || req.booked_at, booked_at: req.booked_at || req.bookedAt }
+        : (newStatus === "Booked" ? { bookedAt: new Date().toISOString(), booked_at: new Date().toISOString() } : {})),
       ...(newStatus === "Received" ? {
         storageLocation: (storageLocation || req.storageLocation || "").trim(),
         materialStoredIn: (storageLocation || req.materialStoredIn || "").trim(),
@@ -3943,7 +4474,7 @@ export function OrderDetailsView({ state, navigateTo, goBack, requestId, addNoti
                 }
                 closeModal();
                 if (isRejected) {
-                  state.showToast("Order Rejected", "Moved to Rejected Orders and returned to Requested Orders for another supplier.", "success");
+                  state.showToast("Order Rejected", "Moved to Rejected Orders and returned to Orders To Send for another supplier.", "success");
                   navigateTo('#home');
                 }
               }}
@@ -4007,9 +4538,12 @@ export function OrderDetailsView({ state, navigateTo, goBack, requestId, addNoti
       remarks: remarksStr
     }];
 
+    const bookedTs = req.bookedAt || req.booked_at || new Date().toISOString();
     const updatedReq = {
       ...req,
       status: "Booked",
+      bookedAt: bookedTs,
+      booked_at: bookedTs,
       lrCopy: lrRef,
       lrFileName: selectedFileName,
       history: updatedHistory
@@ -4426,7 +4960,30 @@ export function OrderDetailsView({ state, navigateTo, goBack, requestId, addNoti
             }}>
               <div style={{ textAlign: 'left' }}>
                 <div style={{ fontSize: '11px', fontWeight: '800', textTransform: 'uppercase', color: labelColor, letterSpacing: '0.8px' }}>Current Order Status</div>
-                <div style={{ fontSize: '22px', fontWeight: '900', marginTop: '2px', color: currentStatusText, letterSpacing: '0.3px' }}>{req.status}</div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap', marginTop: '2px' }}>
+                  <span style={{ fontSize: '22px', fontWeight: '900', color: currentStatusText, letterSpacing: '0.3px' }}>{req.status}</span>
+                  {(() => {
+                    const pillText = bookedDurationLabel || (req.status === 'Acknowledged' ? (() => {
+                      const info = getDispatchCountdownInfo(req);
+                      if (!info) return null;
+                      return info.numberText === 'TODAY' ? 'Dispatch Today' : `${info.numberText} ${info.label.toLowerCase().replace(/\b\w/g, c => c.toUpperCase())}`;
+                    })() : null);
+                    if (!pillText) return null;
+                    return (
+                      <span style={{
+                        background: 'rgba(255, 255, 255, 0.22)',
+                        color: currentStatusText,
+                        border: '1px solid rgba(255, 255, 255, 0.45)',
+                        padding: '3px 10px',
+                        borderRadius: '999px',
+                        fontSize: '12px',
+                        fontWeight: '800'
+                      }}>
+                        {pillText}
+                      </span>
+                    );
+                  })()}
+                </div>
               </div>
               <div style={{ textAlign: 'right' }}>
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: '4px' }}>
@@ -4751,8 +5308,21 @@ export function OrderDetailsView({ state, navigateTo, goBack, requestId, addNoti
                   </div>
                   
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '2px', textAlign: 'left' }}>
-                    <span style={{ fontWeight: isCurrent || isCompleted ? '800' : '600', fontSize: '14px', color: isCompleted || isCurrent ? 'var(--text-main)' : 'var(--text-muted)' }}>
-                      {stage.label}
+                    <span style={{ fontWeight: isCurrent || isCompleted ? '800' : '600', fontSize: '14px', color: isCompleted || isCurrent ? 'var(--text-main)' : 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                      <span>{stage.label}</span>
+                      {stage.status === 'Booked' && bookedDurationLabel && (
+                        <span style={{
+                          background: '#fff7ed',
+                          color: '#c2410c',
+                          border: '1px solid #fdba74',
+                          padding: '2px 8px',
+                          borderRadius: '999px',
+                          fontSize: '11px',
+                          fontWeight: '800'
+                        }}>
+                          {bookedDurationLabel}
+                        </span>
+                      )}
                     </span>
                     {isCompleted && (
                       <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
@@ -6020,7 +6590,7 @@ export function OrderHistoryView({ state, navigateTo }) {
           </div>
         ) : (
           sorted.map(req => {
-            const supplier = state.suppliers.find(s => s.id === req.supplierId) || { companyName: "Not Assigned" };
+            const supplier = getOrderSupplier(req, state.suppliers);
             return (
               <div key={req.id} className="live-order-card" onClick={() => navigateTo(`#order-details?id=${req.id}`)} style={{ cursor: 'pointer' }}>
                 <div className="card-header-row">
@@ -6211,7 +6781,7 @@ export function RejectedOrdersView({ state, navigateTo }) {
                     onClick={() => navigateTo(`#requested-orders?id=${req.id}`)}
                     style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', background: '#fffaf0', border: '1px solid #fbd38d', borderRadius: '6px', padding: '4px 10px', fontSize: '11px', fontWeight: '800', color: '#9c4221', marginBottom: '10px', cursor: 'pointer' }}
                   >
-                    ↺ Back in Requested Orders — awaiting another supplier
+                    ↺ Back in Orders To Send — awaiting another supplier
                   </div>
                 ) : (
                   <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', background: '#f0fff4', border: '1px solid #9ae6b4', borderRadius: '6px', padding: '4px 10px', fontSize: '11px', fontWeight: '800', color: '#276749', marginBottom: '10px', wordBreak: 'break-word' }}>
@@ -6544,6 +7114,98 @@ export function ForceChangePasswordView({ state, user, onPasswordChanged }) {
   );
 }
 
+function ResetPasswordDialog({ user, onConfirm, onCancel }) {
+  const [newPassword, setNewPassword] = useState("");
+  const [showPass, setShowPass] = useState(false);
+  const [error, setError] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    const trimmed = newPassword.trim();
+    if (trimmed && trimmed.length < 6) {
+      setError("Password must be at least 6 characters (or leave blank to auto-generate).");
+      return;
+    }
+    setError("");
+    setSubmitting(true);
+    try {
+      await onConfirm(trimmed);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <form onSubmit={handleSubmit} style={{ textAlign: 'left' }}>
+      <p style={{ fontSize: '13px', lineHeight: '1.5', color: 'var(--text-main)', marginBottom: '14px' }}>
+        Reset password for <b>{user.name}</b> (@{user.username}). They will be required to choose a new password on their next login.
+      </p>
+      <div className="form-group" style={{ marginBottom: '16px' }}>
+        <label>Temporary Password (Optional)</label>
+        <div style={{ position: 'relative' }}>
+          <input
+            id="reset-pass-input"
+            type={showPass ? "text" : "password"}
+            className="form-control"
+            value={newPassword}
+            onChange={(e) => { setNewPassword(e.target.value); if (error) setError(""); }}
+            placeholder="Leave blank to auto-generate secure password"
+            autoComplete="new-password"
+            style={{ paddingRight: '42px', cursor: 'text', border: error ? '1.5px solid var(--status-red)' : undefined }}
+          />
+          <button
+            type="button"
+            onClick={() => setShowPass((v) => !v)}
+            aria-label={showPass ? "Hide password" : "Show password"}
+            style={{
+              position: 'absolute',
+              right: '10px',
+              top: '50%',
+              transform: 'translateY(-50%)',
+              background: 'none',
+              border: 'none',
+              color: 'var(--text-muted)',
+              cursor: 'pointer',
+              padding: '4px',
+              display: 'inline-flex',
+              alignItems: 'center'
+            }}
+          >
+            {showPass ? <Icons.EyeSlash size={16} /> : <Icons.Eye size={16} />}
+          </button>
+        </div>
+        {error ? (
+          <div style={{ color: 'var(--status-red)', fontSize: '11px', marginTop: '4px' }}>{error}</div>
+        ) : (
+          <div style={{ color: 'var(--text-muted)', fontSize: '11px', marginTop: '4px' }}>
+            Minimum 6 characters if setting manually, or leave blank for a random password.
+          </div>
+        )}
+      </div>
+      <div style={{ display: 'flex', gap: '10px' }}>
+        <button
+          type="button"
+          className="btn-dark"
+          style={{ flex: 1, backgroundColor: '#4B5563', marginBottom: 0, cursor: 'pointer' }}
+          onClick={onCancel}
+          disabled={submitting}
+        >
+          Cancel
+        </button>
+        <button
+          type="submit"
+          className="btn-orange"
+          style={{ flex: 1.5, cursor: 'pointer' }}
+          disabled={submitting}
+        >
+          {submitting ? 'Resetting...' : 'Reset Password'}
+        </button>
+      </div>
+    </form>
+  );
+}
+
 // ----------------------------------------------------
 // 14. USER MANAGEMENT VIEW COMPONENT
 // ----------------------------------------------------
@@ -6554,12 +7216,14 @@ export function UserManagementView({ state, navigateTo, openModal, closeModal, s
 
   // Form states
   const [username, setUsername] = useState("");
+  const [employeeId, setEmployeeId] = useState("");
   const [name, setName] = useState("");
   const [role, setRole] = useState("Employee");
   const [department, setDepartment] = useState("Kraft Mill");
   const [email, setEmail] = useState("");
   const [phone, setPhone] = useState("");
   const [password, setPassword] = useState("");
+  const [showAddPassword, setShowAddPassword] = useState(false);
   const [permissions, setPermissions] = useState({
     approve_requests: false,
     manage_suppliers: false,
@@ -6569,40 +7233,64 @@ export function UserManagementView({ state, navigateTo, openModal, closeModal, s
 
   const [errors, setErrors] = useState({});
 
-  const validateUserField = (field, value) => {
-    let err = "";
-    if (field === "name") {
-      if (!value.trim()) {
-        err = "Full Name is required.";
-      } else {
-        const nameRegex = /^[a-zA-Z\s.\-']+$/;
-        if (!nameRegex.test(value.trim())) {
-          err = "Full Name contains invalid characters.";
-        }
+  const getUserFieldError = (field, value, currentUsers = users, currentEditUser = editUser) => {
+    const trimmed = String(value || "").trim();
+    if (field === "username") {
+      if (!trimmed) return "Username is required.";
+      if (!/^[a-zA-Z0-9._@-]+$/.test(trimmed)) {
+        return "Username may only contain letters, numbers, dots, underscores, @ or hyphens.";
       }
-    } else if (field === "email") {
-      if (!value.trim()) {
-        err = "Email address is required.";
-      } else {
-        const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-        if (!emailRegex.test(value.trim())) {
-          err = "Invalid email format.";
-        } else {
-          const duplicateEmail = users.some(u => u.email?.toLowerCase() === value.trim().toLowerCase() && u.id !== (editUser ? editUser.id : ''));
-          if (duplicateEmail) {
-            err = "Email address is already in use by another user.";
-          }
-        }
-      }
-    } else if (field === "phone") {
-      if (!value.trim()) {
-        err = "Phone number is required.";
-      } else {
-        if (!isValidIndianMobile(value)) {
-          err = "Invalid Indian mobile number (must be a 10-digit number, optionally starting with +91).";
-        }
-      }
+      const duplicateUsername = currentUsers.some(
+        (u) => u.username?.toLowerCase() === trimmed.toLowerCase() && u.id !== (currentEditUser ? currentEditUser.id : "")
+      );
+      if (duplicateUsername) return "Username already exists. Please choose another.";
+      return "";
     }
+    if (field === "employeeId") {
+      if (!currentEditUser && !trimmed) return "Employee ID is required.";
+      if (trimmed && !/^[a-zA-Z0-9._/-]+$/.test(trimmed)) {
+        return "Employee ID may only contain letters, numbers, hyphens, underscores, slashes or dots.";
+      }
+      if (trimmed) {
+        const duplicateEmp = currentUsers.some(
+          (u) => (u.employeeId || "").trim().toLowerCase() === trimmed.toLowerCase() && u.id !== (currentEditUser ? currentEditUser.id : "")
+        );
+        if (duplicateEmp) return "Employee ID is already assigned to another user.";
+      }
+      return "";
+    }
+    if (field === "name") {
+      if (!trimmed) return "Full Name is required.";
+      if (!/^[a-zA-Z\s.\-']+$/.test(trimmed)) return "Full Name contains invalid characters.";
+      return "";
+    }
+    if (field === "email") {
+      if (!trimmed) return "Email address is required.";
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed)) return "Invalid email format.";
+      const duplicateEmail = currentUsers.some(
+        (u) => u.email?.toLowerCase() === trimmed.toLowerCase() && u.id !== (currentEditUser ? currentEditUser.id : "")
+      );
+      if (duplicateEmail) return "Email address is already in use by another user.";
+      return "";
+    }
+    if (field === "phone") {
+      if (!trimmed) return "Phone number is required.";
+      if (!isValidIndianMobile(trimmed)) {
+        return "Invalid Indian mobile number (must be a 10-digit number, optionally starting with +91).";
+      }
+      return "";
+    }
+    if (field === "password") {
+      if (!currentEditUser && trimmed && trimmed.length < 6) {
+        return "Password must be at least 6 characters.";
+      }
+      return "";
+    }
+    return "";
+  };
+
+  const validateUserField = (field, value) => {
+    const err = getUserFieldError(field, value);
     setErrors(prev => {
       const next = { ...prev };
       if (err) next[field] = err;
@@ -6632,40 +7320,42 @@ export function UserManagementView({ state, navigateTo, openModal, closeModal, s
     }));
   };
 
+  const resetUserFormState = () => {
+    setErrors({});
+    setShowAddForm(false);
+    setEditUser(null);
+    setUsername("");
+    setEmployeeId("");
+    setName("");
+    setEmail("");
+    setPhone("");
+    setPassword("");
+    setShowAddPassword(false);
+    setRole("Employee");
+    setDepartment(activeDepts.length > 0 ? activeDepts[0].name : "");
+    setPermissions({
+      approve_requests: false,
+      manage_suppliers: false,
+      view_logs: false,
+      edit_orders: false
+    });
+  };
+
   const handleSave = async (e) => {
     e.preventDefault();
-    
+
     const newErrors = {};
-    if (!name.trim()) newErrors.name = "Full Name is required.";
-    else {
-      const nameRegex = /^[a-zA-Z\s.\-']+$/;
-      if (!nameRegex.test(name.trim())) {
-        newErrors.name = "Full Name contains invalid characters.";
-      }
-    }
-
-    if (!email.trim()) newErrors.email = "Email address is required.";
-    else {
-      const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-      if (!emailRegex.test(email.trim())) {
-        newErrors.email = "Invalid email format.";
-      } else {
-        const duplicateEmail = users.some(u => u.email?.toLowerCase() === email.trim().toLowerCase() && u.id !== (editUser ? editUser.id : ''));
-        if (duplicateEmail) {
-          newErrors.email = "Email address is already in use by another user.";
-        }
-      }
-    }
-
-    if (!phone.trim()) newErrors.phone = "Phone number is required.";
-    else {
-      if (!isValidIndianMobile(phone)) {
-        newErrors.phone = "Invalid Indian mobile number (must be a 10-digit number, optionally starting with +91).";
-      }
-    }
-
-    if (!username.trim() && !editUser) {
-      newErrors.username = "Username is required.";
+    const fieldsToCheck = [
+      ["name", name],
+      ["username", username],
+      ["employeeId", employeeId],
+      ["email", email],
+      ["phone", phone],
+      ["password", password]
+    ];
+    for (const [field, val] of fieldsToCheck) {
+      const err = getUserFieldError(field, val);
+      if (err) newErrors[field] = err;
     }
 
     if (Object.keys(newErrors).length > 0) {
@@ -6679,12 +7369,15 @@ export function UserManagementView({ state, navigateTo, openModal, closeModal, s
       const cleanEmail = (email || "").trim();
       const cleanPhone = (phone || "").trim();
       const cleanUsername = (username || "").trim();
+      const cleanEmployeeId = (employeeId || "").trim();
       const cleanPassword = (password || "").trim();
 
       if (editUser) {
         // Edit User
         const updated = {
           ...editUser,
+          username: cleanUsername,
+          employeeId: cleanEmployeeId,
           name: cleanName,
           role,
           department,
@@ -6701,7 +7394,7 @@ export function UserManagementView({ state, navigateTo, openModal, closeModal, s
         }
         await apiService.saveUser(updated);
         state.logEvent("Edited User Account", editUser.username, cleanUsername, `Main Admin updated user settings for ${cleanUsername}.`);
-        
+
         setModalContent(
           <div style={{ textAlign: 'center' }}>
             <p style={{ color: 'var(--status-green)', fontWeight: 'bold' }}>✓ Success</p>
@@ -6716,6 +7409,7 @@ export function UserManagementView({ state, navigateTo, openModal, closeModal, s
         const newUser = {
           id: `usr-${Date.now()}`,
           username: cleanUsername,
+          employeeId: cleanEmployeeId,
           name: cleanName,
           role,
           department,
@@ -6725,7 +7419,7 @@ export function UserManagementView({ state, navigateTo, openModal, closeModal, s
           permissions: role === "Sub Admin" ? permissions : {}
         };
         const tempPassword = await apiService.createUser(newUser, cleanPassword);
-        
+
         // Show in-app modal instead of browser alert()
         setModalContent(
           <div style={{ textAlign: 'left' }}>
@@ -6736,7 +7430,8 @@ export function UserManagementView({ state, navigateTo, openModal, closeModal, s
               Please share these temporary credentials with the employee. They will be forced to change their password upon their first login.
             </p>
             <div style={{ background: 'var(--card-bg)', border: '1px solid var(--border-color)', borderRadius: '8px', padding: '14px', margin: '14px 0' }}>
-              <div style={{ marginBottom: '8px' }}><b>Username:</b> {username}</div>
+              <div style={{ marginBottom: '8px' }}><b>Username:</b> {cleanUsername}</div>
+              {cleanEmployeeId && <div style={{ marginBottom: '8px' }}><b>Employee ID:</b> {cleanEmployeeId}</div>}
               <div style={{ marginBottom: '8px' }}><b>Temporary Password:</b> <code style={{ fontSize: '14px', background: '#f3f4f6', padding: '2px 6px', borderRadius: '4px', color: '#dc2626', fontWeight: 'bold' }}>{tempPassword}</code></div>
             </div>
             <button className="btn-dark" onClick={closeModal} style={{ width: '100%', cursor: 'pointer' }}>Close</button>
@@ -6745,26 +7440,11 @@ export function UserManagementView({ state, navigateTo, openModal, closeModal, s
         );
         openModal();
 
-        state.logEvent("Created User Account", "None", username, `Main Admin created account for ${username} with role ${role}.`);
+        state.logEvent("Created User Account", "None", cleanUsername, `Main Admin created account for ${cleanUsername} with role ${role}.`);
       }
 
       // Reset & Reload
-      setErrors({});
-      setShowAddForm(false);
-      setEditUser(null);
-      setUsername("");
-      setName("");
-      setEmail("");
-      setPhone("");
-      setPassword("");
-      setRole("Employee");
-      setDepartment(activeDepts.length > 0 ? activeDepts[0].name : "");
-      setPermissions({
-        approve_requests: false,
-        manage_suppliers: false,
-        view_logs: false,
-        edit_orders: false
-      });
+      resetUserFormState();
       loadUsersAndDepts();
     } catch (err) {
       setModalContent(
@@ -6782,13 +7462,15 @@ export function UserManagementView({ state, navigateTo, openModal, closeModal, s
   const handleEdit = (u) => {
     setErrors({});
     setEditUser(u);
-    setUsername(u.username);
-    setName(u.name);
-    setRole(u.role);
+    setUsername(u.username || "");
+    setEmployeeId(u.employeeId || "");
+    setName(u.name || "");
+    setRole(u.role || "Employee");
     setDepartment(u.department || (activeDepts.length > 0 ? activeDepts[0].name : ""));
     setEmail(u.email || "");
     setPhone(u.phone || "");
     setPassword("");
+    setShowAddPassword(false);
     setPermissions(u.permissions || {
       approve_requests: false,
       manage_suppliers: false,
@@ -6811,28 +7493,27 @@ export function UserManagementView({ state, navigateTo, openModal, closeModal, s
       openModal();
       return;
     }
-    const updated = {
-      ...u,
-      disabled: !u.disabled
-    };
-    await apiService.saveUser(updated);
-    state.logEvent(u.disabled ? "Enabled User Account" : "Disabled User Account", u.username, u.username, `Main Admin toggled account state.`);
-    loadUsersAndDepts();
+    try {
+      const updated = {
+        ...u,
+        disabled: !u.disabled
+      };
+      await apiService.saveUser(updated);
+      state.logEvent(u.disabled ? "Enabled User Account" : "Disabled User Account", u.username, u.username, `Main Admin toggled account state.`);
+      loadUsersAndDepts();
+    } catch (err) {
+      state.showToast("Error", err.message || "Failed to update account status.", "success");
+    }
   };
 
   const handleResetPassword = (u) => {
-    const defaultPass = `alagiri${u.username.toLowerCase()}`;
-
-    const handleConfirmReset = async () => {
-      const inputEl = document.getElementById("reset-pass-input");
-      const customPassword = inputEl ? inputEl.value : "";
-      const finalPassword = customPassword.trim() || defaultPass;
+    const handleConfirmReset = async (trimmedPassword) => {
       try {
-        const generated = await apiService.resetUserPassword(u.id, finalPassword);
+        const generated = await apiService.resetUserPassword(u.id, trimmedPassword);
         state.logEvent("Reset User Password", u.username, u.username, `Main Admin reset password for ${u.username}.`);
-        
+
         loadUsersAndDepts();
-        
+
         setModalContent(
           <div style={{ textAlign: 'left' }}>
             <div style={{ background: '#f0fdf4', border: '1px solid #bbf7d0', borderRadius: '12px', padding: '16px', marginBottom: '16px' }}>
@@ -6855,38 +7536,11 @@ export function UserManagementView({ state, navigateTo, openModal, closeModal, s
     };
 
     setModalContent(
-      <div style={{ textAlign: 'left' }}>
-        <p style={{ fontSize: '13px', marginBottom: '16px' }}>
-          Enter the new custom password for <b>{u.name}</b>. This will force them to change it on their next login.
-        </p>
-        <div className="form-group" style={{ marginBottom: '16px' }}>
-          <label>New Password</label>
-          <input 
-            id="reset-pass-input"
-            type="text" 
-            className="form-control" 
-            defaultValue=""
-            placeholder="Enter new custom password..." 
-            style={{ cursor: 'text' }}
-          />
-        </div>
-        <div style={{ display: 'flex', gap: '12px' }}>
-          <button 
-            className="btn-dark" 
-            style={{ flex: 1, backgroundColor: '#4B5563', marginBottom: 0, cursor: 'pointer' }} 
-            onClick={closeModal}
-          >
-            Cancel
-          </button>
-          <button 
-            className="btn-orange" 
-            style={{ flex: 1.5, cursor: 'pointer' }}
-            onClick={handleConfirmReset}
-          >
-            Reset Password
-          </button>
-        </div>
-      </div>,
+      <ResetPasswordDialog
+        user={u}
+        onConfirm={handleConfirmReset}
+        onCancel={closeModal}
+      />,
       "Reset Password"
     );
     openModal();
@@ -6896,25 +7550,33 @@ export function UserManagementView({ state, navigateTo, openModal, closeModal, s
     return (
       <form onSubmit={handleSave}>
         <div className="form-group">
-          <label>Username</label>
-          <input type="text" className="form-control" value={username} onChange={e => setUsername(e.target.value)} disabled={!!editUser} required autoComplete="new-username" style={{ cursor: editUser ? 'not-allowed' : 'text', border: errors.username ? '1.5px solid var(--status-red)' : '1px solid var(--border-color)' }} />
-          {errors.username && <div style={{ color: 'var(--status-red)', fontSize: '11px', marginTop: '4px', textAlign: 'left' }}>{errors.username}</div>}
-        </div>
-
-        <div className="form-group">
-          <label>Full Name</label>
-          <input type="text" className="form-control" value={name} onChange={e => { setName(e.target.value); validateUserField("name", e.target.value); }} required style={{ cursor: 'text', border: errors.name ? '1.5px solid var(--status-red)' : '1px solid var(--border-color)' }} />
+          <label>Full Name *</label>
+          <input type="text" className="form-control" placeholder="e.g. Ramesh Kumar" value={name} onChange={e => { setName(e.target.value); validateUserField("name", e.target.value); }} required style={{ cursor: 'text', border: errors.name ? '1.5px solid var(--status-red)' : '1px solid var(--border-color)' }} />
           {errors.name && <div style={{ color: 'var(--status-red)', fontSize: '11px', marginTop: '4px', textAlign: 'left' }}>{errors.name}</div>}
         </div>
 
+        <div className="form-row">
+          <div className="form-group">
+            <label>Username *</label>
+            <input type="text" className="form-control" placeholder="e.g. ramesh.k" value={username} onChange={e => { setUsername(e.target.value); validateUserField("username", e.target.value); }} required autoComplete="new-username" style={{ cursor: 'text', border: errors.username ? '1.5px solid var(--status-red)' : '1px solid var(--border-color)' }} />
+            {errors.username && <div style={{ color: 'var(--status-red)', fontSize: '11px', marginTop: '4px', textAlign: 'left' }}>{errors.username}</div>}
+          </div>
+
+          <div className="form-group">
+            <label>{editUser ? 'Employee ID' : 'Employee ID *'}</label>
+            <input type="text" className="form-control" placeholder="e.g. EMP-0047" value={employeeId} onChange={e => { setEmployeeId(e.target.value); validateUserField("employeeId", e.target.value); }} required={!editUser} style={{ cursor: 'text', border: errors.employeeId ? '1.5px solid var(--status-red)' : '1px solid var(--border-color)' }} />
+            {errors.employeeId && <div style={{ color: 'var(--status-red)', fontSize: '11px', marginTop: '4px', textAlign: 'left' }}>{errors.employeeId}</div>}
+          </div>
+        </div>
+
         <div className="form-group">
-          <label>Email Address</label>
+          <label>Email Address *</label>
           <input type="email" className="form-control" placeholder="e.g. employee@company.com" value={email} onChange={e => { setEmail(e.target.value); validateUserField("email", e.target.value); }} required style={{ cursor: 'text', border: errors.email ? '1.5px solid var(--status-red)' : '1px solid var(--border-color)' }} />
           {errors.email && <div style={{ color: 'var(--status-red)', fontSize: '11px', marginTop: '4px', textAlign: 'left' }}>{errors.email}</div>}
         </div>
 
         <div className="form-group">
-          <label>Phone Number</label>
+          <label>Phone Number *</label>
           <input type="tel" className="form-control" placeholder="e.g. 9876543210 or +919876543210" value={phone} onChange={e => { setPhone(e.target.value); validateUserField("phone", e.target.value); }} required style={{ cursor: 'text', border: errors.phone ? '1.5px solid var(--status-red)' : '1px solid var(--border-color)' }} />
           {errors.phone && <div style={{ color: 'var(--status-red)', fontSize: '11px', marginTop: '4px', textAlign: 'left' }}>{errors.phone}</div>}
           {(role === "Main Admin" || role === "Sub Admin") && (
@@ -6926,16 +7588,39 @@ export function UserManagementView({ state, navigateTo, openModal, closeModal, s
 
         {!editUser && (
           <div className="form-group">
-            <label>Password (Optional)</label>
-            <input 
-              type="password" 
-              className="form-control" 
-              placeholder="Leave blank for default (alagiri + username)" 
-              value={password} 
-              onChange={e => setPassword(e.target.value)} 
-              autoComplete="new-password"
-              style={{ cursor: 'text' }} 
-            />
+            <label>Initial Password (Optional)</label>
+            <div style={{ position: 'relative' }}>
+              <input
+                type={showAddPassword ? "text" : "password"}
+                className="form-control"
+                placeholder="Leave blank to auto-generate a secure temporary password"
+                value={password}
+                onChange={e => { setPassword(e.target.value); validateUserField("password", e.target.value); }}
+                autoComplete="new-password"
+                style={{ cursor: 'text', paddingRight: '42px', border: errors.password ? '1.5px solid var(--status-red)' : '1px solid var(--border-color)' }}
+              />
+              <button
+                type="button"
+                onClick={() => setShowAddPassword(v => !v)}
+                aria-label={showAddPassword ? "Hide password" : "Show password"}
+                style={{
+                  position: 'absolute',
+                  right: '10px',
+                  top: '50%',
+                  transform: 'translateY(-50%)',
+                  background: 'none',
+                  border: 'none',
+                  color: 'var(--text-muted)',
+                  cursor: 'pointer',
+                  padding: '4px',
+                  display: 'inline-flex',
+                  alignItems: 'center'
+                }}
+              >
+                {showAddPassword ? <Icons.EyeSlash size={16} /> : <Icons.Eye size={16} />}
+              </button>
+            </div>
+            {errors.password && <div style={{ color: 'var(--status-red)', fontSize: '11px', marginTop: '4px', textAlign: 'left' }}>{errors.password}</div>}
           </div>
         )}
 
@@ -6948,7 +7633,7 @@ export function UserManagementView({ state, navigateTo, openModal, closeModal, s
             </select>
           </div>
           <div className="form-group">
-            <label>Department</label>
+            <label>Department / Location</label>
             <SearchSelect
               value={department}
               onChange={v => setDepartment(v)}
@@ -6985,8 +7670,8 @@ export function UserManagementView({ state, navigateTo, openModal, closeModal, s
         )}
 
         <div style={{ display: 'flex', gap: '12px', marginTop: '20px' }}>
-          <button type="button" className="btn-dark" style={{ flex: 1, backgroundColor: '#4B5563', marginBottom: 0 }} onClick={() => { setShowAddForm(false); setEditUser(null); }}>Cancel</button>
-          <button type="submit" className="btn-orange" style={{ flex: 1.5 }}>Save Account</button>
+          <button type="button" className="btn-dark" style={{ flex: 1, backgroundColor: '#4B5563', marginBottom: 0, cursor: 'pointer' }} onClick={resetUserFormState}>Cancel</button>
+          <button type="submit" className="btn-orange" style={{ flex: 1.5, cursor: 'pointer' }}>{editUser ? 'Save Changes' : 'Save User'}</button>
         </div>
       </form>
     );
@@ -6994,160 +7679,230 @@ export function UserManagementView({ state, navigateTo, openModal, closeModal, s
 
   return (
     <div>
-      <header className="app-header">
-        <div className="header-left">
-          <button className="back-btn" onClick={() => navigateTo('#settings')} style={{ cursor: 'pointer' }}>
+      <header className="app-header" style={{ alignItems: 'center', gap: '12px' }}>
+        <div className="header-left" style={{ alignItems: 'center', gap: '10px', minWidth: 0 }}>
+          <button className="back-btn" onClick={() => navigateTo('#settings')} style={{ cursor: 'pointer', flexShrink: 0 }}>
             <Icons.Back />
           </button>
-          <h1 style={{ fontSize: '18px' }}>User Management</h1>
+          <div style={{ minWidth: 0 }}>
+            <h1 style={{ fontSize: '19px', fontWeight: '800', margin: 0, lineHeight: '1.2', color: 'var(--text-main)' }}>User Management</h1>
+            <div style={{ fontSize: '12px', color: 'var(--text-muted)', marginTop: '2px', lineHeight: '1.3' }}>Manage users, roles and access</div>
+          </div>
         </div>
-        <div className="header-right">
-          <button className="btn-orange" style={{ padding: '6px 12px', fontSize: '12px', cursor: 'pointer' }} onClick={() => {
-            setErrors({});
-            setEditUser(null);
-            setUsername("");
-            setName("");
-            setRole("Employee");
-            setDepartment(activeDepts.length > 0 ? activeDepts[0].name : "");
-            setEmail("");
-            setPhone("");
-            setPermissions({
-              approve_requests: false,
-              manage_suppliers: false,
-              view_logs: false,
-              edit_orders: false
-            });
-            setShowAddForm(true);
-          }}>
-            Add User
+        <div className="header-right" style={{ flexShrink: 0 }}>
+          <button
+            className="btn-orange"
+            style={{
+              padding: '9px 14px',
+              fontSize: '12px',
+              fontWeight: '700',
+              borderRadius: '999px',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '5px',
+              cursor: 'pointer',
+              whiteSpace: 'nowrap',
+              boxShadow: '0 2px 8px rgba(242, 107, 33, 0.28)'
+            }}
+            onClick={() => {
+              setErrors({});
+              setEditUser(null);
+              setUsername("");
+              setEmployeeId("");
+              setName("");
+              setRole("Employee");
+              setDepartment(activeDepts.length > 0 ? activeDepts[0].name : "");
+              setEmail("");
+              setPhone("");
+              setPassword("");
+              setShowAddPassword(false);
+              setPermissions({
+                approve_requests: false,
+                manage_suppliers: false,
+                view_logs: false,
+                edit_orders: false
+              });
+              setShowAddForm(true);
+            }}
+          >
+            <Icons.Plus size={14} />
+            <span>Add User</span>
           </button>
         </div>
       </header>
 
       <div style={{ paddingTop: '10px' }}>
         {showAddForm && !editUser ? (
-          <div style={{ background: 'var(--card-bg)', border: '1px solid var(--border-color)', borderRadius: 'var(--border-radius-md)', padding: '20px', textAlign: 'left', marginBottom: '20px' }}>
+          <div style={{ background: 'var(--card-bg)', border: '1px solid var(--border-color)', borderRadius: '18px', padding: '20px', textAlign: 'left', marginBottom: '20px', boxShadow: '0 4px 16px rgba(0,0,0,0.06)' }}>
             <h3 style={{ fontSize: '16px', fontWeight: '800', marginBottom: '16px' }}>
-              Create New Account
+              Create New User
             </h3>
             {renderUserForm()}
           </div>
         ) : null}
 
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
           {users.filter(u => u.role !== "Main Admin").map(u => {
             const isEditingThisUser = editUser && editUser.id === u.id;
             return (
               <div key={u.id} style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                <div style={{ background: 'var(--card-bg)', border: '1px solid var(--border-color)', borderRadius: 'var(--border-radius-md)', padding: '16px', textAlign: 'left', opacity: u.disabled ? 0.6 : 1 }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '10px' }}>
-                    {/* Left Side: [Profile Icon] Name on one line, user details below the name */}
-                    <div style={{ flex: 1, minWidth: 0 }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 }}>
-                        <UserAvatar user={u} size={36} />
-                        <div style={{ fontWeight: '800', fontSize: '15px', color: 'var(--text-main)', lineHeight: '1.25', minWidth: 0, wordBreak: 'break-word' }}>
+                <div
+                  style={{
+                    background: 'var(--card-bg)',
+                    border: '1px solid var(--border-color)',
+                    borderRadius: '18px',
+                    padding: '16px',
+                    textAlign: 'left',
+                    boxShadow: '0 4px 16px rgba(0,0,0,0.05)',
+                    opacity: u.disabled ? 0.78 : 1
+                  }}
+                >
+                  {/* Top Info Row */}
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px', flexWrap: 'wrap' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '14px', flex: '1 1 170px', minWidth: 0 }}>
+                      <UserAvatar user={u} size={52} />
+                      <div style={{ minWidth: 0, flex: 1 }}>
+                        <div style={{ fontWeight: '800', fontSize: '16px', color: 'var(--text-main)', lineHeight: '1.25', wordBreak: 'break-word' }}>
                           {u.name}
                         </div>
-                      </div>
-                      <div style={{ paddingLeft: '44px', fontSize: '12px', color: 'var(--text-muted)', marginTop: '2px', lineHeight: '1.4', wordBreak: 'break-word' }}>
-                        <div>@{u.username}</div>
-                        <div>{u.role}{u.department ? ` / ${u.department}` : ''}</div>
+                        <div style={{ fontSize: '12.5px', color: 'var(--text-muted)', marginTop: '3px', lineHeight: '1.4', wordBreak: 'break-word' }}>
+                          <div>@{u.username} &bull; {u.role}</div>
+                          {u.department && <div>({u.department})</div>}
+                        </div>
+                        <div style={{ marginTop: '7px' }}>
+                          <span
+                            style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '5px',
+                              padding: '3px 10px',
+                              borderRadius: '999px',
+                              fontSize: '11.5px',
+                              fontWeight: '700',
+                              backgroundColor: u.disabled ? '#FEE2E2' : '#DCFCE7',
+                              color: u.disabled ? '#DC2626' : '#16A34A'
+                            }}
+                          >
+                            <span
+                              style={{
+                                width: '6px',
+                                height: '6px',
+                                borderRadius: '50%',
+                                backgroundColor: u.disabled ? '#DC2626' : '#16A34A',
+                                display: 'inline-block'
+                              }}
+                            />
+                            {u.disabled ? 'Disabled' : 'Active'}
+                          </span>
+                        </div>
                       </div>
                     </div>
 
-                    {/* Right Side: [Disable] [Edit] on top, [Reset Password] below */}
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', alignItems: 'stretch', flexShrink: 0, width: '136px' }}>
-                      {/* Row 1: Disable | Edit */}
-                      <div style={{ display: 'flex', gap: '6px' }}>
-                        {u.role !== "Main Admin" && (
-                          <button
-                            className={u.disabled ? "btn-outlined-icon-power-green" : "btn-outlined-icon-power-red"}
-                            onClick={() => handleToggleDisable(u)}
-                            style={{
-                              backgroundColor: 'transparent',
-                              color: u.disabled ? 'var(--status-green)' : 'var(--status-red)',
-                              border: u.disabled ? '1px solid var(--status-green)' : '1px solid var(--status-red)',
-                              borderRadius: '6px',
-                              padding: '0 6px',
-                              fontSize: '11px',
-                              fontWeight: '700',
-                              cursor: 'pointer',
-                              display: 'inline-flex',
-                              alignItems: 'center',
-                              justifyContent: 'center',
-                              gap: '4px',
-                              height: '30px',
-                              flex: '1 1 0',
-                              minWidth: 0,
-                              boxSizing: 'border-box',
-                              transition: 'all 0.2s'
-                            }}
-                          >
-                            {u.disabled ? <Icons.Check size={12} style={{ flexShrink: 0 }} /> : <Icons.Ban size={12} style={{ flexShrink: 0 }} />}
-                            <span>{u.disabled ? 'Enable' : 'Disable'}</span>
-                          </button>
-                        )}
-                        <button
-                          className="btn-outlined-icon-dark"
-                          onClick={() => handleEdit(u)}
-                          style={{
-                            backgroundColor: 'transparent',
-                            color: 'var(--dark-charcoal)',
-                            border: '1px solid var(--dark-charcoal)',
-                            borderRadius: '6px',
-                            padding: '0 6px',
-                            fontSize: '11px',
-                            fontWeight: '700',
-                            cursor: 'pointer',
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            gap: '4px',
-                            height: '30px',
-                            flex: '1 1 0',
-                            minWidth: 0,
-                            boxSizing: 'border-box',
-                            transition: 'all 0.2s'
-                          }}
-                        >
-                          <Icons.Edit size={12} style={{ flexShrink: 0 }} />
-                          <span>Edit</span>
-                        </button>
+                    {/* Right Side: Employee ID separated by subtle vertical divider */}
+                    <div
+                      style={{
+                        borderLeft: '1px solid #E5E7EB',
+                        paddingLeft: '14px',
+                        textAlign: 'left',
+                        flexShrink: 0,
+                        minWidth: '88px'
+                      }}
+                    >
+                      <div style={{ fontSize: '11px', color: 'var(--text-muted)', fontWeight: '500', lineHeight: '1.3' }}>
+                        Employee ID
                       </div>
+                      <div style={{ fontSize: '13.5px', fontWeight: '800', color: 'var(--text-main)', marginTop: '2px', letterSpacing: '0.2px' }}>
+                        {u.employeeId || '—'}
+                      </div>
+                    </div>
+                  </div>
 
-                      {/* Row 2: Reset Password (Full Width) */}
+                  {/* Divider */}
+                  <div style={{ height: '1px', backgroundColor: '#F1F5F9', margin: '14px 0 12px' }} />
+
+                  {/* Bottom Action Buttons: Edit | Disable/Enable | Reset Password */}
+                  <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      onClick={() => handleEdit(u)}
+                      style={{
+                        flex: '1 1 84px',
+                        height: '36px',
+                        borderRadius: '10px',
+                        border: '1px solid #E2E8F0',
+                        backgroundColor: '#F8FAFC',
+                        color: '#334155',
+                        fontSize: '12.5px',
+                        fontWeight: '600',
+                        cursor: 'pointer',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        gap: '6px',
+                        padding: '0 10px',
+                        whiteSpace: 'nowrap'
+                      }}
+                    >
+                      <Icons.Edit size={13} />
+                      <span>Edit</span>
+                    </button>
+
+                    {u.role !== "Main Admin" && (
                       <button
-                        onClick={() => handleResetPassword(u)}
+                        type="button"
+                        onClick={() => handleToggleDisable(u)}
                         style={{
-                          backgroundColor: '#0D6EFD',
-                          color: '#FFFFFF',
-                          border: '1px solid #0D6EFD',
-                          borderRadius: '6px',
-                          padding: '0 4px',
-                          fontSize: '11px',
-                          fontWeight: '700',
+                          flex: '1 1 90px',
+                          height: '36px',
+                          borderRadius: '10px',
+                          border: u.disabled ? '1px solid #BBF7D0' : '1px solid #FECACA',
+                          backgroundColor: u.disabled ? '#F0FDF4' : '#FEF2F2',
+                          color: u.disabled ? '#16A34A' : '#DC2626',
+                          fontSize: '12.5px',
+                          fontWeight: '600',
                           cursor: 'pointer',
                           display: 'inline-flex',
                           alignItems: 'center',
                           justifyContent: 'center',
-                          height: '30px',
-                          width: '100%',
-                          boxSizing: 'border-box',
-                          transition: 'all 0.2s',
+                          gap: '6px',
+                          padding: '0 10px',
                           whiteSpace: 'nowrap'
                         }}
-                        title="Reset Password"
-                        onMouseEnter={(e) => e.currentTarget.style.backgroundColor = '#0b5ed7'}
-                        onMouseLeave={(e) => e.currentTarget.style.backgroundColor = '#0D6EFD'}
                       >
-                        <span>Reset Password</span>
+                        {u.disabled ? <Icons.Check size={13} /> : <Icons.Power size={13} />}
+                        <span>{u.disabled ? 'Enable' : 'Disable'}</span>
                       </button>
-                    </div>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => handleResetPassword(u)}
+                      style={{
+                        flex: '1.35 1 124px',
+                        height: '36px',
+                        borderRadius: '10px',
+                        border: '1px solid #BFDBFE',
+                        backgroundColor: '#EFF6FF',
+                        color: '#2563EB',
+                        fontSize: '12.5px',
+                        fontWeight: '600',
+                        cursor: 'pointer',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        gap: '6px',
+                        padding: '0 10px',
+                        whiteSpace: 'nowrap'
+                      }}
+                    >
+                      <Icons.Lock size={13} />
+                      <span>Reset Password</span>
+                    </button>
                   </div>
                 </div>
 
                 {isEditingThisUser && (
-                  <div style={{ background: 'var(--card-bg)', border: '2px solid var(--primary-orange)', borderRadius: 'var(--border-radius-md)', padding: '20px', textAlign: 'left', marginTop: '-4px', marginBottom: '12px', boxShadow: 'var(--shadow-md)' }}>
+                  <div style={{ background: 'var(--card-bg)', border: '2px solid var(--primary-orange)', borderRadius: '18px', padding: '20px', textAlign: 'left', marginTop: '-2px', marginBottom: '8px', boxShadow: 'var(--shadow-md)' }}>
                     <h3 style={{ fontSize: '15px', fontWeight: '800', marginBottom: '14px', color: 'var(--primary-orange)' }}>
                       Edit User Details: {u.name}
                     </h3>

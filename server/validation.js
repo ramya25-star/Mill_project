@@ -32,4 +32,7 @@ export const validatePassword = (password) => (
   password.length < MIN_PASSWORD_LENGTH ? `Password must be at least ${MIN_PASSWORD_LENGTH} characters.` : null
 );
 
+export const USERNAME_REGEX = /^[a-zA-Z0-9._@-]+$/;
+export const EMPLOYEE_ID_REGEX = /^[a-zA-Z0-9._/-]+$/;
+
 export const asText = (value) => (typeof value === 'string' ? value.trim() : '');

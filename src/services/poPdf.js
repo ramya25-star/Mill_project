@@ -1,8 +1,11 @@
 // Makes the Purchase Order PDF in the app and shares it (WhatsApp etc.).
 // The page layout itself lives in shared/poPdfLayout.js (the server uses it too).
 import { jsPDF } from 'jspdf';
+import { PDFDocument } from 'pdf-lib';
 import { Capacitor } from '@capacitor/core';
 import { buildPoPdf as buildLayout } from '../../shared/poPdfLayout.js';
+import { dataUrlToUint8Array, extractMimeFromDataUrl } from '../../shared/poAttachments.js';
+import { mergePoWithAttachments } from '../../shared/mergePoPdf.js';
 
 // The app's brand colour lives in a CSS variable; fall back to the default orange.
 const brandColor = () => {
@@ -15,6 +18,85 @@ const brandColor = () => {
 };
 
 export const buildPoPdf = (po) => buildLayout(po, { jsPDF, brand: brandColor() });
+
+const uint8ToBase64 = (bytes) => {
+  const chunkSize = 0x8000;
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
+};
+
+export const downloadPdfBytes = (bytes, fileName) => {
+  const blob = new Blob([bytes], { type: 'application/pdf' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = fileName;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+};
+
+/**
+ * Builds the PO PDF and appends any attached images / PDF documents in upload order.
+ * Returns a jsPDF-compatible wrapper ({ bytes, save, output }).
+ */
+export async function buildCombinedPoPdf(po, attachments = [], resolveUrlFn) {
+  const baseDoc = buildPoPdf(po);
+  if (!Array.isArray(attachments) || attachments.length === 0) {
+    return baseDoc;
+  }
+
+  const poBytes = new Uint8Array(baseDoc.output('arraybuffer'));
+  const resolvedItems = [];
+
+  for (const att of attachments) {
+    if (!att || !att.file) continue;
+    try {
+      let bytes = null;
+      let mimeType = att.mimeType || '';
+      if (typeof att.file === 'string' && att.file.startsWith('data:')) {
+        bytes = dataUrlToUint8Array(att.file);
+        mimeType = mimeType || extractMimeFromDataUrl(att.file);
+      } else if (typeof att.file === 'string') {
+        const url = typeof resolveUrlFn === 'function' ? await resolveUrlFn(att.file) : att.file;
+        if (url) {
+          const resp = await fetch(url);
+          if (resp.ok) {
+            bytes = new Uint8Array(await resp.arrayBuffer());
+            mimeType = mimeType || (resp.headers.get('content-type') || '').split(';')[0].trim();
+          }
+        }
+      }
+      if (bytes && bytes.length > 0) {
+        resolvedItems.push({ bytes, name: att.name, mimeType });
+      }
+    } catch (err) {
+      console.warn(`[buildCombinedPoPdf] Could not load attachment "${att.name}":`, err?.message || err);
+    }
+  }
+
+  if (resolvedItems.length === 0) {
+    return baseDoc;
+  }
+
+  const combinedBytes = await mergePoWithAttachments(poBytes, resolvedItems, { PDFDocument });
+  return {
+    bytes: combinedBytes,
+    save(fileName) {
+      downloadPdfBytes(combinedBytes, fileName);
+    },
+    output(type) {
+      if (type === 'blob') return new Blob([combinedBytes], { type: 'application/pdf' });
+      if (type === 'arraybuffer') return combinedBytes.buffer;
+      if (type === 'datauristring') return `data:application/pdf;base64,${uint8ToBase64(combinedBytes)}`;
+      return combinedBytes;
+    }
+  };
+}
 
 const isCancel = (err) => /cancel|abort/i.test(`${err?.name} ${err?.message}`);
 

@@ -1,5 +1,6 @@
 // Converts a users DB row (password_hash never included) into the flat shape
 // the frontend already expects (matches the old mock user object shape).
+import { extractBookedAt } from '../shared/bookedDuration.js';
 export const serializeUser = (row) => {
   const profile = JSON.parse(row.profile || '{}');
   return {
@@ -12,6 +13,7 @@ export const serializeUser = (row) => {
     email: profile.email || '',
     phone: profile.phone || '',
     department: profile.department || '',
+    employeeId: profile.employeeId || '',
     avatarType: profile.avatarType || 'initials',
     avatarSeed: profile.avatarSeed || (profile.name || row.username),
     avatar: profile.avatar || '',
@@ -34,6 +36,12 @@ export const serializeRequest = (row) => {
     data = {};
   }
   const dispatchDate = row.dispatch_date || data.dispatch_date || data.expectedDispatchDate || null;
+  const bookedAt = extractBookedAt({
+    ...data,
+    booked_at: row.booked_at || data.booked_at,
+    bookedAt: data.bookedAt,
+    lr_received_at: row.lr_received_at || data.lr_received_at
+  });
   return {
     ...data,
     id: row.id,
@@ -43,6 +51,8 @@ export const serializeRequest = (row) => {
     dispatch_date: dispatchDate,
     expectedDispatchDate: dispatchDate,
     booking_status: row.booking_status || data.booking_status || null,
+    booked_at: bookedAt,
+    bookedAt: bookedAt,
     needs_call: (row.needs_call !== undefined && row.needs_call !== null) ? row.needs_call : (data.needs_call || 0),
     lr_file_path: row.lr_file_path || data.lr_file_path || null,
     reminders_sent: (row.reminders_sent !== undefined && row.reminders_sent !== null) ? row.reminders_sent : (data.reminders_sent || 0),

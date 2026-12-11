@@ -4,6 +4,7 @@ import { requireAuth } from '../middleware/auth.js';
 import { isDoneStatus } from '../jobs/morning.js';
 import { serializeRequest } from '../serializers.js';
 import { tenantLimits } from '../platform.js';
+import { extractBookedAt } from '../../shared/bookedDuration.js';
 
 const router = Router();
 router.use(requireAuth);
@@ -29,8 +30,15 @@ router.post('/', (req, res) => {
       return res.status(403).json({ error: `Your Mill Mate plan allows ${limits.maxOrdersPerMonth} new requests a month. Contact Mill Mate to upgrade.`, code: 'PLAN_LIMIT' });
     }
   }
-  db.prepare('INSERT INTO requests (id, status, data) VALUES (?, ?, ?)')
-    .run(requestData.id, requestData.status || null, JSON.stringify(requestData));
+  const isBookedCreate = String(requestData.status || '').trim().toLowerCase() === 'booked' ||
+    String(requestData.booking_status || '').trim().toLowerCase() === 'booked';
+  const bookedAt = isBookedCreate ? (extractBookedAt(requestData) || new Date().toISOString()) : null;
+  if (bookedAt) {
+    requestData.booked_at = bookedAt;
+    requestData.bookedAt = bookedAt;
+  }
+  db.prepare('INSERT INTO requests (id, status, data, booked_at) VALUES (?, ?, ?, ?)')
+    .run(requestData.id, requestData.status || null, JSON.stringify(requestData), bookedAt);
 
   // Notify all team members when a new order request arrives
   try {
@@ -54,7 +62,7 @@ router.post('/', (req, res) => {
 });
 
 router.put('/:id', (req, res) => {
-  const existing = db.prepare('SELECT status, dispatch_date, data, needs_call FROM requests WHERE id = ?').get(req.params.id);
+  const existing = db.prepare('SELECT status, dispatch_date, data, needs_call, booked_at, lr_received_at FROM requests WHERE id = ?').get(req.params.id);
   if (!existing) return res.status(404).json({ error: 'Request not found' });
   if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) {
     return res.status(400).json({ error: 'Request body must be an object.' });
@@ -86,8 +94,22 @@ router.put('/:id', (req, res) => {
     requestData.expectedDispatchDate = dispatchDate;
   }
 
-  db.prepare("UPDATE requests SET status = ?, dispatch_date = ?, data = ?, needs_call = ?, updated_at = datetime('now') WHERE id = ?")
-    .run(requestData.status || null, dispatchDate, JSON.stringify(requestData), needsCall, req.params.id);
+  const existingBookedAt = extractBookedAt({
+    ...stored,
+    booked_at: existing.booked_at,
+    lr_received_at: existing.lr_received_at
+  });
+  const isNowBooked = String(requestData.status || '').trim().toLowerCase() === 'booked' ||
+    String(requestData.booking_status || '').trim().toLowerCase() === 'booked';
+  // Never reset the original booking date when unrelated details are edited
+  const bookedAt = existingBookedAt || (isNowBooked ? (extractBookedAt(requestData) || new Date().toISOString()) : null);
+  if (bookedAt) {
+    requestData.booked_at = bookedAt;
+    requestData.bookedAt = bookedAt;
+  }
+
+  db.prepare("UPDATE requests SET status = ?, dispatch_date = ?, data = ?, needs_call = ?, booked_at = COALESCE(booked_at, ?), updated_at = datetime('now') WHERE id = ?")
+    .run(requestData.status || null, dispatchDate, JSON.stringify(requestData), needsCall, bookedAt, req.params.id);
   const updatedRow = db.prepare('SELECT * FROM requests WHERE id = ?').get(req.params.id);
   res.json(serializeRequest(updatedRow));
 });

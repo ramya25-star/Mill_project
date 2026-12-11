@@ -14,6 +14,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { currentTenantCode, normalizeTenantCode, isDefaultTenant, DEFAULT_TENANT_CODE, isValidTenantCode } from './tenantContext.js';
+import { extractBookedAt, parseTimestamp } from '../shared/bookedDuration.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const dataDir = path.join(__dirname, 'data');
@@ -247,6 +248,7 @@ export function initTenantSchema(db, { seedDemo = false, companyName = '' } = {}
   ensureColumn('requests', 'booking_status', "TEXT DEFAULT 'pending'");
   ensureColumn('requests', 'lr_file_path', 'TEXT');
   ensureColumn('requests', 'lr_received_at', 'TEXT');
+  ensureColumn('requests', 'booked_at', 'TEXT');
   ensureColumn('requests', 'last_reminder_date', 'TEXT');
   ensureColumn('requests', 'reminders_sent', 'INTEGER DEFAULT 0');
   ensureColumn('requests', 'needs_call', 'INTEGER DEFAULT 0');
@@ -263,6 +265,51 @@ export function initTenantSchema(db, { seedDemo = false, companyName = '' } = {}
   ensureColumn('whatsapp_messages', 'status', 'TEXT');
   ensureColumn('whatsapp_messages', 'error', 'TEXT');
   ensureColumn('whatsapp_messages', 'trigger', 'TEXT');
+
+  // Backfill booked_at ONLY from verifiable booking timestamps (never invent dates)
+  try {
+    const missingBooked = db.prepare(`
+      SELECT id, status, booking_status, lr_received_at, data
+      FROM requests
+      WHERE booked_at IS NULL
+        AND (LOWER(COALESCE(status, '')) = 'booked' OR LOWER(COALESCE(booking_status, '')) = 'booked')
+    `).all();
+    if (missingBooked.length > 0) {
+      let cachedLogs = null;
+      const getBookedFromLogs = (orderId, poNumber) => {
+        if (cachedLogs === null) {
+          try {
+            cachedLogs = db.prepare('SELECT data, created_at FROM logs ORDER BY id ASC').all().map(r => {
+              let ld = {};
+              try { ld = JSON.parse(r.data || '{}'); } catch { ld = {}; }
+              return { ...ld, created_at: r.created_at };
+            });
+          } catch {
+            cachedLogs = [];
+          }
+        }
+        const match = cachedLogs.find(l =>
+          String(l.updatedValue || '').trim().toLowerCase() === 'booked' &&
+          (String(l.details || '').includes(orderId) || (poNumber && String(l.details || '').includes(poNumber)))
+        );
+        if (!match) return null;
+        const parsed = parseTimestamp(match.timestamp || match.created_at);
+        return parsed ? parsed.toISOString() : null;
+      };
+
+      const updateBooked = db.prepare('UPDATE requests SET booked_at = ? WHERE id = ? AND booked_at IS NULL');
+      for (const r of missingBooked) {
+        let data = {};
+        try { data = JSON.parse(r.data || '{}'); } catch { data = {}; }
+        const foundTs = extractBookedAt({ ...data, lr_received_at: r.lr_received_at }) || getBookedFromLogs(r.id, data.poNumber);
+        if (foundTs) {
+          updateBooked.run(foundTs, r.id);
+        }
+      }
+    }
+  } catch (err) {
+    console.error('[DB Migration] Error backfilling booked_at:', err?.message || err);
+  }
 
   // ----------------------------------------------------
   // One-time seed: default accounts, demo data, defaults.
