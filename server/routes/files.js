@@ -2,15 +2,18 @@ import { Router } from 'express';
 import crypto from 'node:crypto';
 import jwt from 'jsonwebtoken';
 import { jsPDF } from 'jspdf';
+import { PDFDocument } from 'pdf-lib';
 import { buildPoPdf } from '../../shared/poPdfLayout.js';
 import { poDataFromOrder } from '../../shared/poData.js';
+import { getOrderAttachments } from '../../shared/poAttachments.js';
+import { mergePoWithAttachments } from '../../shared/mergePoPdf.js';
 import { db } from '../db.js';
 import { requireAuth, getJwtSecret, tokenTenantCode } from '../middleware/auth.js';
 import { getTenant } from '../platform.js';
 import { runWithTenant, normalizeTenantCode, DEFAULT_TENANT_CODE, isDefaultTenant } from '../tenantContext.js';
 import { getCompanyProfile } from '../companyProfile.js';
 import { asyncHandler } from '../middleware/asyncHandler.js';
-import { s3Enabled, parseUpload, uploadFile, keyFromRef, presignedUrl, refBelongsToTenant } from '../storage.js';
+import { s3Enabled, parseUpload, uploadFile, keyFromRef, presignedUrl, refBelongsToTenant, readStoredFileBuffer } from '../storage.js';
 
 const router = Router();
 
@@ -19,7 +22,7 @@ const router = Router();
 // list, its addresses and its signatory.
 const PO_SIGNATORY = process.env.PO_SIGNATORY_NAME || 'Johnson'; // same as CONFIG.users.admin.name in src/config.js
 
-export function generatePoPdfBuffer(order) {
+export async function generatePoPdfBuffer(order) {
   let supplier = {};
   if (order.supplierId) {
     const srow = db.prepare('SELECT data FROM suppliers WHERE id = ?').get(order.supplierId);
@@ -30,7 +33,35 @@ export function generatePoPdfBuffer(order) {
   // null = built-in Alagiri addresses (original company only); [] = none saved yet.
   const addressBook = profile.addresses || (isDefaultTenant() ? null : []);
   const doc = buildPoPdf(poDataFromOrder(order, supplier, signatory, addressBook), { jsPDF });
-  return Buffer.from(doc.output('arraybuffer'));
+  const poBytes = new Uint8Array(doc.output('arraybuffer'));
+
+  const attachments = getOrderAttachments(order);
+  if (attachments.length === 0) {
+    return Buffer.from(poBytes);
+  }
+
+  const resolvedAttachments = [];
+  for (const att of attachments) {
+    try {
+      const loaded = await readStoredFileBuffer(att.file);
+      if (loaded && loaded.buffer?.length > 0) {
+        resolvedAttachments.push({
+          bytes: loaded.buffer,
+          name: att.name,
+          mimeType: att.mimeType || loaded.mimeType
+        });
+      }
+    } catch (err) {
+      console.warn(`[generatePoPdfBuffer] Failed loading attachment "${att.name}":`, err?.message || err);
+    }
+  }
+
+  if (resolvedAttachments.length === 0) {
+    return Buffer.from(poBytes);
+  }
+
+  const mergedBytes = await mergePoWithAttachments(poBytes, resolvedAttachments, { PDFDocument });
+  return Buffer.from(mergedBytes);
 }
 
 // What the PO link signature covers. The default company keeps the original
@@ -80,13 +111,13 @@ router.get('/po/:orderId.pdf', asyncHandler(async (req, res) => {
   }
 
   if (!getTenant(tenantCode)) return res.status(404).json({ error: 'Order not found.' });
-  return runWithTenant(tenantCode, () => {
+  return runWithTenant(tenantCode, async () => {
     const row = db.prepare('SELECT data FROM requests WHERE id = ?').get(orderId);
     if (!row) return res.status(404).json({ error: 'Order not found.' });
     let order;
     try { order = { ...JSON.parse(row.data || '{}'), id: orderId }; } catch { order = { id: orderId }; }
 
-    const pdfBuffer = generatePoPdfBuffer(order);
+    const pdfBuffer = await generatePoPdfBuffer(order);
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', `inline; filename="PO-${orderId}.pdf"`);
     res.setHeader('Cache-Control', 'private, max-age=300');

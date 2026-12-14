@@ -36,7 +36,7 @@ app.use(cors({ origin: allowedOrigins, credentials: false }));
 // `verify` stashes the raw bytes on req.rawBody - Meta's WhatsApp webhook
 // signature (X-Hub-Signature-256) is an HMAC over the exact raw body, which
 // is lost once Express parses it into req.body.
-app.use(express.json({ limit: '15mb', verify: (req, res, buf) => { req.rawBody = buf; } }));
+app.use(express.json({ limit: '50mb', verify: (req, res, buf) => { req.rawBody = buf; } }));
 
 app.get('/api/health', (req, res) => res.json({ ok: true }));
 

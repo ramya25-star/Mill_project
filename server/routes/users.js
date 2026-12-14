@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 import { db } from '../db.js';
 import { requireAuth, requireRole } from '../middleware/auth.js';
 import { serializeUser } from '../serializers.js';
-import { validateUserFields, asText, validatePassword, USER_ROLES, NAME_REGEX, EMAIL_REGEX, PHONE_REGEX, compactPhone, normalizePhone } from '../validation.js';
+import { validateUserFields, asText, validatePassword, USER_ROLES, NAME_REGEX, EMAIL_REGEX, PHONE_REGEX, USERNAME_REGEX, EMPLOYEE_ID_REGEX, compactPhone, normalizePhone } from '../validation.js';
 import { asyncHandler } from '../middleware/asyncHandler.js';
 import { userLimitError } from '../platform.js';
 
@@ -29,9 +29,13 @@ router.get('/', requireRole('Main Admin'), (req, res) => {
 
 router.post('/', requireRole('Main Admin'), asyncHandler(async (req, res) => {
   const body = req.body || {};
+  if (body.employeeId !== undefined && body.employeeId !== null && typeof body.employeeId !== 'string') {
+    return res.status(400).json({ error: 'employeeId must be text.' });
+  }
   const username = asText(body.username);
   const name = asText(body.name);
   const email = asText(body.email);
+  const employeeId = asText(body.employeeId);
   const rawPhone = asText(body.phone);
   let phone = rawPhone;
   if (phone) {
@@ -39,6 +43,12 @@ router.post('/', requireRole('Main Admin'), asyncHandler(async (req, res) => {
   }
 
   if (!username) return res.status(400).json({ error: 'Username is required.' });
+  if (!USERNAME_REGEX.test(username)) {
+    return res.status(400).json({ error: 'Username may only contain letters, numbers, dots, underscores, @ or hyphens.' });
+  }
+  if (employeeId && !EMPLOYEE_ID_REGEX.test(employeeId)) {
+    return res.status(400).json({ error: 'Employee ID may only contain letters, numbers, hyphens, underscores, slashes or dots.' });
+  }
   const validationError = validateUserFields({ name, email, phone });
   if (validationError) return res.status(400).json({ error: validationError });
   if (!body.role) return res.status(400).json({ error: 'Role is required.' });
@@ -63,6 +73,11 @@ router.post('/', requireRole('Main Admin'), asyncHandler(async (req, res) => {
   const existingEmail = db.prepare("SELECT id FROM users WHERE json_extract(profile, '$.email') = ? COLLATE NOCASE").get(email);
   if (existingEmail) return res.status(409).json({ error: 'Email address is already in use by another user.' });
 
+  if (employeeId) {
+    const existingEmpId = db.prepare("SELECT id FROM users WHERE json_extract(profile, '$.employeeId') = ? COLLATE NOCASE").get(employeeId);
+    if (existingEmpId) return res.status(409).json({ error: 'Employee ID is already assigned to another user.' });
+  }
+
   // Random when the admin leaves it empty (it is shown to the admin once); the
   // old "Alagiri<username>" default could be guessed by anyone.
   const tempPassword = asText(body.password) || `Mm${crypto.randomBytes(6).toString('base64url')}9!`;
@@ -73,7 +88,7 @@ router.post('/', requireRole('Main Admin'), asyncHandler(async (req, res) => {
     INSERT INTO users (id, username, password_hash, role, enabled, must_change_password, profile)
     VALUES (?, ?, ?, ?, 1, 1, ?)
   `).run(id, username, passwordHash, body.role, JSON.stringify({
-    name, email, phone, department: body.department,
+    name, email, phone, department: body.department, employeeId,
     whatsappAlerts: body.whatsappAlerts !== undefined ? Boolean(body.whatsappAlerts) : true,
     permissions: body.role === 'Sub Admin' ? (body.permissions || {}) : {}
   }));
@@ -95,9 +110,36 @@ router.put('/:id', asyncHandler(async (req, res) => {
   const body = req.body || {};
   const currentProfile = JSON.parse(row.profile || '{}');
 
-  const nonTextField = ['name', 'email', 'phone', 'department', 'avatar', 'profileColor', 'avatarColor', 'newPassword']
+  const nonTextField = ['username', 'employeeId', 'name', 'email', 'phone', 'department', 'avatar', 'profileColor', 'avatarColor', 'newPassword']
     .find((key) => body[key] !== undefined && body[key] !== null && typeof body[key] !== 'string');
   if (nonTextField) return res.status(400).json({ error: `${nonTextField} must be text.` });
+
+  let nextUsername = row.username;
+  if (isAdmin && body.username !== undefined) {
+    const trimmedUsername = asText(body.username);
+    if (trimmedUsername !== row.username) {
+      if (!trimmedUsername) return res.status(400).json({ error: 'Username is required.' });
+      if (!USERNAME_REGEX.test(trimmedUsername)) {
+        return res.status(400).json({ error: 'Username may only contain letters, numbers, dots, underscores, @ or hyphens.' });
+      }
+      const dupUser = db.prepare('SELECT id FROM users WHERE username = ? COLLATE NOCASE AND id != ?').get(trimmedUsername, row.id);
+      if (dupUser) return res.status(409).json({ error: 'Username already exists. Please choose another.' });
+      nextUsername = trimmedUsername;
+    }
+  }
+
+  let nextEmployeeId = currentProfile.employeeId || '';
+  if (isAdmin && body.employeeId !== undefined) {
+    const trimmedEmpId = asText(body.employeeId);
+    if (trimmedEmpId && !EMPLOYEE_ID_REGEX.test(trimmedEmpId)) {
+      return res.status(400).json({ error: 'Employee ID may only contain letters, numbers, hyphens, underscores, slashes or dots.' });
+    }
+    if (trimmedEmpId) {
+      const dupEmp = db.prepare("SELECT id FROM users WHERE json_extract(profile, '$.employeeId') = ? COLLATE NOCASE AND id != ?").get(trimmedEmpId, row.id);
+      if (dupEmp) return res.status(409).json({ error: 'Employee ID is already assigned to another user.' });
+    }
+    nextEmployeeId = trimmedEmpId;
+  }
 
   if (isAdmin && row.role === 'Main Admin' && body.disabled) {
     return res.status(400).json({ error: 'Main Admin cannot be disabled.' });
@@ -174,6 +216,7 @@ router.put('/:id', asyncHandler(async (req, res) => {
       return normalizePhone(p);
     })() : currentProfile.phone,
     department: (isAdmin && body.department !== undefined) ? body.department : currentProfile.department,
+    employeeId: nextEmployeeId,
     avatar: body.avatar !== undefined ? body.avatar : (currentProfile.avatar || ''),
     profileColor: chosenColor,
     avatarColor: chosenColor,
@@ -200,9 +243,9 @@ router.put('/:id', asyncHandler(async (req, res) => {
   }
 
   db.prepare(`
-    UPDATE users SET role = ?, enabled = ?, must_change_password = ?, profile = ?, password_hash = ?
+    UPDATE users SET username = ?, role = ?, enabled = ?, must_change_password = ?, profile = ?, password_hash = ?
     WHERE id = ?
-  `).run(nextRole, nextEnabled, nextMustChange, JSON.stringify(nextProfile), nextPasswordHash, row.id);
+  `).run(nextUsername, nextRole, nextEnabled, nextMustChange, JSON.stringify(nextProfile), nextPasswordHash, row.id);
 
   const updated = db.prepare('SELECT * FROM users WHERE id = ?').get(row.id);
   res.json(serializeUser(updated));
@@ -220,8 +263,7 @@ router.post('/:id/reset-password', requireRole('Main Admin'), asyncHandler(async
     const pwError = validatePassword(tempPassword);
     if (pwError) return res.status(400).json({ error: pwError });
   } else {
-    const charset = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!@#$%^&*';
-    tempPassword = Array.from({ length: 12 }, () => charset.charAt(Math.floor(Math.random() * charset.length))).join('');
+    tempPassword = `Mm${crypto.randomBytes(6).toString('base64url')}9!`;
   }
 
   // A reset also switches a disabled user back on - unless that would pass the plan's user limit.

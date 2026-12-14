@@ -16,6 +16,7 @@ import { fileURLToPath } from 'node:url';
 import { S3Client, PutObjectCommand, GetObjectCommand } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { currentTenantCode, isDefaultTenant } from './tenantContext.js';
+import { dataUrlToUint8Array, extractMimeFromDataUrl } from '../shared/poAttachments.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -133,3 +134,35 @@ export const presignedUrl = (key, expiresIn = 300) =>
     new GetObjectCommand({ Bucket: S3_BUCKET, Key: key, ResponseContentDisposition: 'inline' }),
     { expiresIn }
   );
+
+// Reads a stored file (data URL, s3:, or local:) back into bytes for server-side PDF merging.
+export const readStoredFileBuffer = async (ref) => {
+  if (typeof ref !== 'string' || !ref) return null;
+  if (ref.startsWith('data:')) {
+    const bytes = dataUrlToUint8Array(ref);
+    if (!bytes || bytes.length === 0) return null;
+    return { buffer: Buffer.from(bytes), mimeType: extractMimeFromDataUrl(ref) };
+  }
+  if (ref.startsWith('s3:')) {
+    if (!s3Enabled) return null;
+    const key = keyFromRef(ref);
+    if (!key || !refBelongsToTenant(ref)) return null;
+    const resp = await getS3Client().send(new GetObjectCommand({ Bucket: S3_BUCKET, Key: key }));
+    const bytes = await resp.Body.transformToByteArray();
+    return { buffer: Buffer.from(bytes), mimeType: resp.ContentType || '' };
+  }
+  if (ref.startsWith('local:')) {
+    const rel = ref.slice('local:'.length).replace(/\\/g, '/').replace(/^\/+/, '');
+    const expectedPrefix = `uploads/${tenantPrefix()}`;
+    if (isDefaultTenant()) {
+      if (!/^uploads\/[^/]+$/.test(rel)) return null;
+    } else if (!rel.startsWith(expectedPrefix)) {
+      return null;
+    }
+    const baseDir = path.resolve(__dirname, 'data');
+    const absPath = path.resolve(baseDir, rel);
+    if (!absPath.startsWith(baseDir + path.sep) || !fs.existsSync(absPath)) return null;
+    return { buffer: fs.readFileSync(absPath), mimeType: '' };
+  }
+  return null;
+};
