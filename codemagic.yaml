@@ -61,3 +61,78 @@ workflows:
         # Internal testers (people added in App Store Connect) get each build
         # without review. Turn this on later for external testers.
         submit_to_testflight: false
+
+  # Opens the app on Apple's iPhone Simulator (newest iOS available) to catch a
+  # crash on launch, without an iPhone. Uploads nothing and needs no signing.
+  # The crash report (if any) is printed in the "Launch on the simulator" step
+  # and saved with a screenshot and the app's log as artifacts.
+  ios-simulator-check:
+    name: iOS crash check (simulator)
+    instance_type: mac_mini_m2
+    max_build_duration: 45
+    environment:
+      node: 24.11.0
+      xcode: latest
+      vars:
+        XCODE_PROJECT: ios/App/App.xcodeproj
+        XCODE_SCHEME: App
+        BUNDLE_ID: tech.apranex.millmate
+        CHECK_DIR: build/sim-check
+    scripts:
+      - name: Install packages
+        script: npm ci || npm install --no-audit --no-fund
+      - name: Build the web app
+        script: |
+          export APP_BUILD="$(date -u +%Y%m%d-%H%M%S)"
+          npm run build
+      - name: Copy the web app and plugins into the iOS project
+        script: npx cap sync ios
+      - name: Set version and build number
+        script: |
+          VERSION_CODE=$(grep -oE 'versionCode [0-9]+' android/app/build.gradle | awk '{print $2}')
+          VERSION_NAME=$(grep -oE 'versionName "[^"]+"' android/app/build.gradle | cut -d'"' -f2)
+          sed -i '' -E "s/MARKETING_VERSION = [^;]+;/MARKETING_VERSION = ${VERSION_NAME};/; s/CURRENT_PROJECT_VERSION = [^;]+;/CURRENT_PROJECT_VERSION = ${VERSION_CODE}.${BUILD_NUMBER};/" "$XCODE_PROJECT/project.pbxproj"
+      - name: Build for the simulator (Release, like the App Store build)
+        script: |
+          xcodebuild -project "$XCODE_PROJECT" -scheme "$XCODE_SCHEME" -configuration Release \
+            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath build/sim CODE_SIGNING_ALLOWED=NO build | tail -n 40
+          test -d build/sim/Build/Products/Release-iphonesimulator/App.app
+      - name: Launch on the simulator
+        script: |
+          mkdir -p "$CHECK_DIR"
+          xcrun simctl list runtimes | tee "$CHECK_DIR/runtimes.txt"
+          # Newest iOS runtime, and an iPhone on it.
+          UDID=$(xcrun simctl list -j devices available | python3 -c '
+          import json, sys, re
+          d = json.load(sys.stdin)["devices"]
+          ios = sorted([k for k in d if "iOS" in k], key=lambda k: [int(x) for x in re.findall(r"\d+", k.split("iOS")[-1])])
+          for rt in reversed(ios):
+              phones = [x for x in d[rt] if x["name"].startswith("iPhone")]
+              if phones:
+                  print(phones[-1]["udid"]); print(phones[-1]["name"] + " / " + rt, file=sys.stderr); break
+          ')
+          echo "Simulator: $UDID"
+          xcrun simctl boot "$UDID" || true
+          xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl install "$UDID" build/sim/Build/Products/Release-iphonesimulator/App.app
+          touch "$CHECK_DIR/.started"
+          xcrun simctl launch "$UDID" "$BUNDLE_ID" | tee "$CHECK_DIR/launch.txt" || true
+          sleep 30
+          xcrun simctl io "$UDID" screenshot "$CHECK_DIR/screen-after-30s.png" || true
+          if xcrun simctl spawn "$UDID" launchctl list | grep -q "UIKitApplication:$BUNDLE_ID"; then
+            echo "RESULT: the app is still running after 30 seconds (no crash on launch)." | tee "$CHECK_DIR/RESULT.txt"
+          else
+            echo "RESULT: the app is NOT running after 30 seconds - it crashed or quit." | tee "$CHECK_DIR/RESULT.txt"
+          fi
+          xcrun simctl spawn "$UDID" log show --style compact --last 3m \
+            --predicate 'process == "App" OR subsystem CONTAINS "capacitor" OR eventMessage CONTAINS "Capacitor"' > "$CHECK_DIR/app-log.txt" 2>&1 || true
+          echo "----- Last lines of the app log -----"; tail -n 60 "$CHECK_DIR/app-log.txt"
+          # Crash reports from this run (the simulator writes them on the Mac).
+          find "$HOME/Library/Logs/DiagnosticReports" -name 'App*' -newer "$CHECK_DIR/.started" -exec cp {} "$CHECK_DIR/" \; 2>/dev/null || true
+          for f in "$CHECK_DIR"/App*; do
+            [ -f "$f" ] || continue
+            echo "===== CRASH REPORT: $f (first 120 lines) ====="; head -n 120 "$f"
+          done
+    artifacts:
+      - build/sim-check/*
