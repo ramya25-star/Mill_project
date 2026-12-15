@@ -67,18 +67,26 @@ Keep every key and password in `C:\Users\sivas\MillMate_secrets`. Never put them
 - [ ] Close the app fully and reopen it after the next `deploy.ps1`. The over-the-air update arrives.
 - [ ] Settings → **Delete My Account** is visible. Don't use it on a real account.
 
-## Step 5: Reviewer demo company (Console, after the next deploy)
+## Step 5: Reviewer demo company (Console)
 
-Apple's reviewer must not see Alagiri's real orders.
+Apple's reviewer must not see Alagiri's real orders, and must not be able to message real phone numbers.
 
-- [ ] **5.1** Console → Companies → **+ New company**:
-  - Code `DEMO`, name `Demo Paper Mill`, plan **Internal (no billing)**.
-  - Main Admin `appreview` with a strong password.
-- [ ] **5.2** Log in to the app as `DEMO` / `appreview` and add sample data:
-  - 2 departments;
-  - 3 suppliers with made-up numbers;
-  - 4–5 requests at different stages (one with a PO, one Received).
-- [ ] **5.3** Add a second Main Admin `demoowner` in DEMO. If the reviewer tests Delete My Account, it then works, and the company keeps an admin.
+- [ ] **5.1** Console → **Plans** → **+ New plan**:
+  - Name `App Review Demo`. Leave prices and limits empty.
+  - **Untick** all three: *WhatsApp messages to suppliers*, *Daily WhatsApp summary*, *Automatic supplier reminders*. Save.
+- [ ] **5.2** Console → Companies → **+ New company**:
+  - Code `DEMO`, name `Demo Paper Mill`, plan **App Review Demo**, free trial **365** days, grace days 7.
+  - Do **not** tick "Internal / free company" (that forces the Internal plan, which has WhatsApp on).
+  - Main Admin: username `appreview`, name `Demo Admin`, a temporary password.
+  - PO address: name `Demo Paper Mill`, lines `DEMO PAPER MILL` / `1, MILL ROAD, INDUSTRIAL AREA` / `KOVILPATTI - 628501`. Signatory `Demo Admin`.
+  - After creating it, open the DEMO company in the Console, set **Paid until** to **31-12-2027** and click **Save**. This removes the "Free trial: … days left" banner, which Apple's reviewer would otherwise see on every screen.
+- [ ] **5.3** Open the app (website is fine), log in with company code `DEMO`, `appreview` and the temporary password, and set the **final password**. Save it in `MillMate_secrets`; it goes in the App Store review notes.
+- [ ] **5.4** Add the sample data in one go. In the project folder:
+  ```
+  node scripts/seed-demo-company.mjs
+  ```
+  Type the final password when asked. It adds 5 departments, 5 made-up suppliers, a second Main Admin `demoowner` (its password is printed once: keep it in `MillMate_secrets`) and 10 orders at every stage. It refuses to run on ALAGIRI, or twice.
+- [ ] **5.5** Log in as `DEMO` / `appreview` and look around: Home shows Requested 2, No Response 2, Acknowledged 2, Booked 1, Received 2, Delayed 1.
 
 ## Step 6: App Store listing and submit
 
